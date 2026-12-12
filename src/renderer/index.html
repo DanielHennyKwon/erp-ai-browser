@@ -10,40 +10,85 @@
   <header id="top">
     <div id="tabbar">
       <div id="tabs"></div>
-      <button id="new-tab" title="새 탭 (Ctrl+T)">+</button>
+      <button id="new-tab" class="icon" title="새 탭 (Ctrl+T)">+</button>
     </div>
     <div id="toolbar">
-      <button id="back" title="뒤로 (Alt+←)">←</button>
-      <button id="forward" title="앞으로 (Alt+→)">→</button>
-      <button id="reload" title="새로고침 (F5)">⟳</button>
+      <button id="back" class="icon" title="뒤로 (Alt+←)">←</button>
+      <button id="forward" class="icon" title="앞으로 (Alt+→)">→</button>
+      <button id="reload" class="icon" title="새로고침 (F5)">⟳</button>
       <form id="address-form">
         <span id="zone" class="zone"></span>
         <input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="주소나 검색어를 입력하세요" />
       </form>
       <span id="erp-who" class="who" title="ERP에 로그인한 사람과 지금 고른 회사"></span>
-      <button id="chrome" title="지금 페이지를 크롬으로 열기">크롬으로 열기</button>
-      <button id="logout" title="ERP 로그인 정보 지우기">ERP 로그아웃</button>
-      <button id="toggle-sidebar" title="AI 옆 창 (Ctrl+Shift+A)">AI</button>
+      <button id="chrome" class="ghost" title="지금 페이지를 크롬으로 열기 (은행·홈택스처럼 보안 프로그램이 필요한 곳)">크롬으로</button>
+      <button id="logout" class="ghost" title="이 브라우저에 저장된 ERP 로그인 정보 지우기">ERP 로그아웃</button>
+      <button id="toggle-sidebar" class="ai-toggle" title="AI 옆 창 (Ctrl+Shift+A)">✦ AI</button>
     </div>
   </header>
 
   <aside id="sidebar">
     <div class="side-head">
-      <strong>AI</strong>
+      <div class="brand"><span class="spark">✦</span><strong>AI 도우미</strong></div>
       <span id="ai-status"></span>
     </div>
-    <div class="side-actions">
-      <button id="summarize" title="지금 탭의 글을 AI가 요약합니다">이 페이지 요약</button>
-      <button id="explain" title="ERP 탭 화면을 AI가 설명합니다">ERP 화면 설명</button>
-      <button id="compare" title="앞에 띄운 일반 탭과 ERP 탭 화면을 AI가 맞춰 봅니다. 아래 칸에 무엇을 볼지 적으면 그 기준으로 비교합니다">웹 ↔ ERP 비교</button>
-      <button id="excel" title="지금 탭의 표를 이 PC에 엑셀 파일로 저장합니다. AI로 보내지 않습니다">표 → 엑셀</button>
+    <div class="seg" role="tablist">
+      <button id="seg-ask" class="on" role="tab">물어보기</button>
+      <button id="seg-agent" role="tab">맡기기 <span class="beta">새 기능</span></button>
     </div>
-    <div id="log"></div>
-    <form id="ask-form">
-      <label class="include"><input id="include-page" type="checkbox" checked /> 지금 탭 내용 함께 보내기</label>
-      <textarea id="question" rows="3" placeholder="지금 보는 탭에 대해 물어보세요 (Enter 보내기, Shift+Enter 줄바꿈). 비교할 때는 무엇을 맞춰 볼지 적고 [웹 ↔ ERP 비교]"></textarea>
-      <button type="submit" id="send">보내기</button>
-    </form>
+
+    <!-- 물어보기 -->
+    <section id="pane-ask" class="pane">
+      <div class="side-actions">
+        <button id="summarize" class="chip" title="지금 탭의 글을 AI가 요약합니다">이 페이지 요약</button>
+        <button id="explain" class="chip" title="ERP 탭 화면을 AI가 설명합니다">ERP 화면 설명</button>
+        <button id="compare" class="chip" title="앞에 띄운 일반 탭과 ERP 탭 화면을 AI가 맞춰 봅니다. 아래 칸에 무엇을 볼지 적으면 그 기준으로 비교합니다">웹 ↔ ERP 비교</button>
+        <button id="excel" class="chip" title="지금 탭의 표를 이 PC에 엑셀 파일로 저장합니다. AI로 보내지 않습니다">표 → 엑셀</button>
+      </div>
+      <div id="log"></div>
+      <form id="ask-form" class="composer">
+        <textarea id="question" rows="3" placeholder="지금 보는 탭에 대해 물어보세요 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
+        <div class="composer-foot">
+          <label class="include"><input id="include-page" type="checkbox" checked /> 지금 탭 내용 함께 보내기</label>
+          <button type="submit" id="send" class="primary">보내기</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 맡기기 -->
+    <section id="pane-agent" class="pane" hidden>
+      <div id="agent-intro" class="intro">
+        <p><b>AI가 지금 탭을 함께 보면서 대신 눌러 줍니다.</b> 한 단계씩 진행하고, 누르기 전에 어디를 누를지 화면에 보라색 상자로 보여 드립니다.</p>
+        <ul>
+          <li>ERP 탭에서는 모든 클릭·입력을 먼저 여쭤봅니다.</li>
+          <li>저장·삭제·제출·신고·결제 같은 단추는 빨간 상자로 표시하고 꼭 확인받습니다.</li>
+          <li>비밀번호·카드번호 칸은 AI가 입력하지 않습니다.</li>
+          <li>일하는 동안 다른 탭을 써도 됩니다. AI는 맡긴 탭에서만 움직입니다.</li>
+        </ul>
+        <div class="examples">
+          <button class="ex chip">이 페이지에서 사업자등록번호 조회하는 곳 찾아 줘</button>
+          <button class="ex chip">ERP에서 이번 달 매출 화면 열어 줘</button>
+          <button class="ex chip">이 표에서 금액이 가장 큰 거래 3건 찾아 줘</button>
+        </div>
+      </div>
+      <div id="agent-run" hidden>
+        <div class="run-head">
+          <div class="run-goal" id="agent-goal"></div>
+          <div class="run-meta"><span id="agent-badge" class="badge"></span><button id="agent-show" class="link">탭 보기</button></div>
+        </div>
+        <ol id="agent-steps"></ol>
+        <div id="agent-card"></div>
+        <div id="agent-result"></div>
+      </div>
+      <form id="agent-form" class="composer">
+        <textarea id="agent-goal-input" rows="3" placeholder="맡길 일을 적어 주세요. 예) 국세청 사이트에서 이 거래처 사업자 상태 확인해 줘"></textarea>
+        <div class="composer-foot">
+          <label class="include" title="스크롤, 페이지 이동, 일반 탭의 평범한 링크 누르기는 묻지 않고 진행합니다. 입력과 ERP 탭의 동작, 저장·제출 같은 단추는 계속 여쭤봅니다."><input id="agent-auto" type="checkbox" /> 안전한 단계는 묻지 않기</label>
+          <button type="submit" id="agent-start" class="primary">맡기기</button>
+          <button type="button" id="agent-stop" class="danger" hidden>멈추기</button>
+        </div>
+      </form>
+    </section>
   </aside>
 
   <div id="toast" hidden></div>

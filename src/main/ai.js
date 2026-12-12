@@ -60,7 +60,7 @@ async function askAI(config, request, erpWebContents, companyId) {
         page: { url: page.url || '', title: page.title || '', text: page.text || '' },
         ...(erpPage ? { erp_page: { url: erpPage.url || '', title: erpPage.title || '', text: erpPage.text || '' } } : {}),
         company_id: companyId || session.company || null,
-        client: 'erp-ai-browser/0.3',
+        client: 'erp-ai-browser/0.4',
       }),
       signal: controller.signal,
     });

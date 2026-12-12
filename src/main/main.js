@@ -6,16 +6,17 @@ const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
-const { normalizeInput, isWebUrl, uniqueName } = require('./policy');
+const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, uniqueName } = require('./policy');
 const { readPageText, askAI } = require('./ai');
 const { ErpWatcher } = require('./erp-session');
 const { readTables, defaultFileName } = require('./tables');
 const { buildXlsx, parseMarkdownTables } = require('./xlsx');
+const { AgentRun } = require('./agent-run');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
 const TOP_HEIGHT = 84; // 탭 줄 36 + 도구 줄 48 (renderer/shell.css와 맞출 것)
-const SIDEBAR_WIDTH = 380;
+const SIDEBAR_WIDTH = 400;
 
 let win = null;
 let shellView = null;
@@ -23,6 +24,7 @@ let tabs = null;
 let sidebarOpen = true;
 let config = null;
 let erpWatcher = null;
+let agent = null; // 지금 돌고 있는 맡기기(한 번에 하나)
 
 // ---------- 설정 ----------
 // 기본값은 앱 안의 config.json, 사용자별 덮어쓰기는 %APPDATA%\ERP AI Browser\config.json.
@@ -257,6 +259,35 @@ function setupIpc() {
     return saveXlsx(found, 'AI 답', 'web', 0);
   });
 
+  // ---------- AI에게 맡기기 ----------
+  handle('agent:start', (req) => {
+    if (agent && ['running', 'waiting', 'asking'].includes(agent.status)) return { ok: false, message: '이미 맡긴 일이 있어요. 끝나거나 멈춘 뒤 새로 맡겨 주세요.' };
+    const goal = String(req?.goal || '').trim();
+    if (!goal) return { ok: false, message: '무엇을 할지 적어 주세요.' };
+    if (!config.aiEndpoint) return { ok: false, message: 'AI 서버 함수가 아직 연결되지 않았습니다.' };
+    const t = tabs.active();
+    if (!t || !isWebUrl(t.view.webContents.getURL())) return { ok: false, message: '웹 페이지가 열린 탭에서 맡겨 주세요. 새 탭이면 먼저 주소를 열거나 검색해 주세요.' };
+    agent = new AgentRun(agentDeps(), { goal, tabId: t.id, autoSafe: !!req?.autoSafe });
+    agent.run().catch(() => {});
+    return { ok: true };
+  });
+  handle('agent:decide', (req) => {
+    if (!agent) return false;
+    const d = ['run', 'skip', 'stop', 'answer'].includes(req?.decision) ? req.decision : 'skip';
+    return agent.decide(d, req?.text);
+  });
+  handle('agent:stop', () => {
+    if (agent) agent.stop();
+    return true;
+  });
+  handle('agent:auto', (v) => {
+    if (agent) agent.setAutoSafe(!!v);
+    return true;
+  });
+  on('agent:show-tab', () => {
+    if (agent && tabs.tabs.has(agent.tabId)) tabs.activate(agent.tabId);
+  });
+
   handle('clip:copy', (text) => {
     clipboard.writeText(String(text || '').slice(0, 200000));
     return true;
@@ -266,6 +297,30 @@ function setupIpc() {
     if (savedFiles.has(p)) shell.showItemInFolder(p);
     return savedFiles.has(p);
   });
+}
+
+function agentDeps() {
+  const wrap = (t) => (t ? { id: t.id, kind: t.kind, wc: t.view.webContents } : null);
+  return {
+    getTab: (id) => {
+      const t = tabs.tabs.get(id);
+      return t && !t.view.webContents.isDestroyed() ? wrap(t) : null;
+    },
+    openWebTab: (url) => wrap(tabs.createWebTab(url)),
+    erpTab: () => wrap(tabs.erp()),
+    isErpUrl: (u) => isErpUrl(u, config),
+    isErpAppUrl: (u) => isErpAppUrl(u, config),
+    textRoot: (kind) => (kind === 'erp' ? ERP_MAIN : ''),
+    ask: ({ question, page, tabKind }) => {
+      const erp = tabs.erp();
+      return askAI(config, { mode: 'chat', question, page, tabKind }, erp ? erp.view.webContents : null, erpWatcher ? erpWatcher.companyId() : null);
+    },
+    emit: (st) => {
+      sendToShell('agent', st);
+      tabs.agentTabId = ['running', 'waiting', 'asking'].includes(st.status) ? st.tabId : null;
+      tabs._emit();
+    },
+  };
 }
 
 const savedFiles = new Set();

@@ -19,6 +19,7 @@ class TabManager {
     this.erpId = null;
     this.nextId = 1;
     this.contentBounds = { x: 0, y: 0, width: 800, height: 600 };
+    this.agentTabId = null; // AI가 일하고 있는 탭(탭 줄에 표시)
   }
 
   // ---------- 만들기·닫기 ----------
@@ -210,6 +211,7 @@ class TabManager {
           error: t.error || null,
           canGoBack: wc.navigationHistory.canGoBack(),
           canGoForward: wc.navigationHistory.canGoForward(),
+          agent: t.id === this.agentTabId,
         };
       }),
     };
