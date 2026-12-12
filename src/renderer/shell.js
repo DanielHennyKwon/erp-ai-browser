@@ -14,7 +14,7 @@ function renderTabs() {
   box.textContent = '';
   for (const t of state.tabs) {
     const el = document.createElement('div');
-    el.className = `tab ${t.kind}` + (t.id === state.activeId ? ' active' : '') + (t.loading ? ' loading' : '');
+    el.className = `tab ${t.kind}` + (t.id === state.activeId ? ' active' : '') + (t.loading ? ' loading' : '') + (t.agent ? ' agent' : '');
     el.title = t.url || '';
     if (t.kind === 'erp') {
       const pin = document.createElement('span');
@@ -26,6 +26,13 @@ function renderTabs() {
     title.className = 'title';
     title.textContent = t.kind === 'erp' ? `ERP · ${t.title || ''}` : t.title || '새 탭';
     el.appendChild(title);
+    if (t.agent) {
+      const dot = document.createElement('span');
+      dot.className = 'agent-dot';
+      dot.textContent = 'AI';
+      dot.title = 'AI가 이 탭에서 일하는 중';
+      el.appendChild(dot);
+    }
     if (t.kind !== 'erp') {
       const close = document.createElement('button');
       close.className = 'close';
@@ -320,3 +327,153 @@ $('question').addEventListener('keydown', (e) => {
     $('ask-form').requestSubmit();
   }
 });
+
+// ---------- 물어보기 / 맡기기 전환 ----------
+function showPane(which) {
+  $('seg-ask').classList.toggle('on', which === 'ask');
+  $('seg-agent').classList.toggle('on', which === 'agent');
+  $('pane-ask').hidden = which !== 'ask';
+  $('pane-agent').hidden = which !== 'agent';
+  (which === 'ask' ? $('question') : $('agent-goal-input')).focus();
+}
+$('seg-ask').addEventListener('click', () => showPane('ask'));
+$('seg-agent').addEventListener('click', () => showPane('agent'));
+
+// ---------- 맡기기 ----------
+const STATUS_TEXT = { running: 'AI가 일하는 중', waiting: '확인을 기다려요', asking: '여쭤볼 것이 있어요', done: '끝', stopped: '멈춤', failed: '못 끝냄' };
+const RISK_TEXT = { risky: '되돌리기 어려움', erp: 'ERP', input: '입력' };
+let agentState = null;
+
+function agentActive(st) {
+  return !!st && ['running', 'waiting', 'asking'].includes(st.status);
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function renderAgent(st) {
+  agentState = st;
+  const active = agentActive(st);
+  $('agent-intro').hidden = !!st;
+  $('agent-run').hidden = !st;
+  $('agent-start').hidden = active;
+  $('agent-stop').hidden = !active;
+  $('agent-goal-input').disabled = active;
+  $('agent-goal-input').placeholder = active ? 'AI가 일하는 중입니다. 멈추려면 [멈추기]' : st ? '이어서 맡길 일이나 새 일을 적어 주세요' : '맡길 일을 적어 주세요. 예) 국세청 사이트에서 이 거래처 사업자 상태 확인해 줘';
+  if (!st) return;
+  $('agent-auto').checked = !!st.autoSafe;
+  $('agent-goal').textContent = st.goal;
+  const badge = $('agent-badge');
+  badge.className = `badge ${st.status}`;
+  badge.textContent = STATUS_TEXT[st.status] || st.status;
+  $('agent-show').hidden = !active;
+
+  const list = $('agent-steps');
+  list.textContent = '';
+  for (const s of st.steps) {
+    const li = el('li', s.status);
+    const dot = el('span', 'dot', s.status === 'ok' || s.status === 'done' ? '✓' : s.status === 'failed' || s.status === 'blocked' ? '!' : s.status === 'skipped' ? '–' : '');
+    li.appendChild(dot);
+    const lbl = el('div', 'lbl', s.label || s.action || '');
+    if (s.risk && RISK_TEXT[s.risk]) lbl.appendChild(el('span', `risk ${s.risk}`, RISK_TEXT[s.risk]));
+    li.appendChild(lbl);
+    if (s.thought && s.status !== 'thinking') li.appendChild(el('div', 'why', s.thought));
+    if (s.error) li.appendChild(el('div', 'err', s.error));
+    if (s.reply) li.appendChild(el('div', 'why', `답: ${s.reply}`));
+    list.appendChild(li);
+  }
+
+  // 확인 카드
+  const cardBox = $('agent-card');
+  cardBox.textContent = '';
+  const cur = st.steps[st.steps.length - 1];
+  if (st.status === 'waiting' && cur) {
+    const risky = cur.risk === 'risky';
+    const card = el('div', `card${risky ? ' risky' : ''}`);
+    card.appendChild(el('h4', '', risky ? '⚠ 이 단계는 되돌리기 어려울 수 있어요' : '이 단계를 실행할까요?'));
+    card.appendChild(el('div', 'what', cur.action || cur.label));
+    if (risky) card.appendChild(el('div', 'warn', '저장·삭제·제출·전송·결제 같은 동작으로 보여요. 화면의 빨간 상자를 확인한 뒤 눌러 주세요.'));
+    else if (cur.risk === 'erp') card.appendChild(el('div', 'why', 'ERP 탭의 동작이라 먼저 여쭤봐요. 화면의 보라색 상자가 누를 곳이에요.'));
+    if (cur.thought) card.appendChild(el('div', 'why', cur.thought));
+    const memo = el('textarea');
+    memo.rows = 2;
+    memo.placeholder = '건너뛸 때 AI에게 줄 메모 (선택)';
+    const btns = el('div', 'btns');
+    const run = el('button', `primary run-btn${risky ? ' risky-btn' : ''}`, risky ? '확인했어요, 실행' : '실행');
+    const skip = el('button', '', '건너뛰기');
+    const stop = el('button', 'danger', '멈추기');
+    run.addEventListener('click', () => api.agentDecide('run'));
+    skip.addEventListener('click', () => api.agentDecide('skip', memo.value));
+    stop.addEventListener('click', () => api.agentDecide('stop'));
+    btns.append(run, skip, stop);
+    card.append(btns, memo);
+    cardBox.appendChild(card);
+  } else if (st.status === 'asking' && cur) {
+    const card = el('div', 'card');
+    card.appendChild(el('h4', '', 'AI가 여쭤봐요'));
+    card.appendChild(el('div', 'what', cur.question || cur.error || ''));
+    const ans = el('textarea');
+    ans.rows = 2;
+    ans.placeholder = '답을 적어 주세요 (직접 처리하셨다면 비워 두고 [계속])';
+    const btns = el('div', 'btns');
+    const go = el('button', 'primary', '계속');
+    const stop = el('button', 'danger', '멈추기');
+    go.addEventListener('click', () => api.agentDecide('answer', ans.value));
+    stop.addEventListener('click', () => api.agentDecide('stop'));
+    btns.append(go, stop);
+    card.append(ans, btns);
+    cardBox.appendChild(card);
+    setTimeout(() => ans.focus(), 0);
+  }
+
+  const res = $('agent-result');
+  res.textContent = '';
+  if (!active && st.result) {
+    const box = el('div', `result msg ai md ${st.status}`);
+    showAnswer(box, st.result);
+    box.classList.add('result', st.status);
+    res.appendChild(box);
+  }
+  $('agent-run').scrollTop = $('agent-run').scrollHeight;
+}
+
+api.onAgent((st) => {
+  renderAgent(st);
+  if (st.status === 'waiting' || st.status === 'asking') {
+    if ($('pane-agent').hidden) showPane('agent');
+    toast(st.status === 'waiting' ? 'AI가 다음 단계를 실행해도 될지 기다려요' : 'AI가 여쭤볼 것이 있어요');
+  }
+});
+
+$('agent-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const goal = $('agent-goal-input').value.trim();
+  if (!goal || agentActive(agentState)) return;
+  $('agent-start').disabled = true;
+  try {
+    const res = await api.agentStart({ goal, autoSafe: $('agent-auto').checked });
+    if (!res.ok) toast(res.message || '시작하지 못했습니다.');
+    else $('agent-goal-input').value = '';
+  } finally {
+    $('agent-start').disabled = false;
+  }
+});
+$('agent-goal-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $('agent-form').requestSubmit();
+  }
+});
+$('agent-stop').addEventListener('click', () => api.agentStop());
+$('agent-show').addEventListener('click', () => api.agentShowTab());
+$('agent-auto').addEventListener('change', () => api.agentAuto($('agent-auto').checked));
+for (const b of document.querySelectorAll('.ex')) {
+  b.addEventListener('click', () => {
+    $('agent-goal-input').value = b.textContent;
+    $('agent-goal-input').focus();
+  });
+}
