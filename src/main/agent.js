@@ -8,6 +8,7 @@
 const MAX_STEPS = 20;
 const MAX_SNAPSHOT = 24000;
 const MAX_ELEMENTS = 180;
+const MAX_ELEMENTS_TOTAL = 260; // 프레임 여러 개를 합친 최대
 
 const ACTIONS = ['click', 'type', 'select', 'enter', 'scroll', 'navigate', 'back', 'wait', 'done', 'ask'];
 
@@ -19,11 +20,12 @@ const SECRET_FIELD_RE = /(password|passwd|비밀번호|암호|cc-number|cc-csc|c
 // ---------- 탭 안에서 돌리는 글 ----------
 
 // 화면을 읽어 누를 수 있는 곳에 번호(data-erpai)를 붙이고 글로 정리한다.
-function snapshotScript(textRoot) {
+function snapshotScript(textRoot, startN = 0, maxE = MAX_ELEMENTS, frameLabel = '') {
   return `(() => {
-  const MAXE = ${MAX_ELEMENTS};
+  const MAXE = ${Number(maxE) || MAX_ELEMENTS};
+  const START = ${Number(startN) || 0};
   document.querySelectorAll('[data-erpai]').forEach((e) => e.removeAttribute('data-erpai'));
-  const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[contenteditable=""],[contenteditable=true],[onclick]';
+  const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[role=row],[role=gridcell],[role=treeitem],[role=listitem],[contenteditable=""],[contenteditable=true],[onclick],[tabindex]:not([tabindex="-1"])';
   const vis = (e) => {
     const r = e.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
@@ -37,15 +39,28 @@ function snapshotScript(textRoot) {
     return t === 'password' || /cc-|one-time-code/.test(ac);
   };
   const vh = innerHeight;
-  const all = Array.from(document.querySelectorAll(sel)).filter((e) => !e.closest('#__erpai_overlay') && vis(e));
-  // 화면 안에 보이는 것 먼저
+  const set = new Set(Array.from(document.querySelectorAll(sel)));
+  // 웹메일 목록 줄처럼 스크립트로만 누르게 만든 곳: 손가락 모양 커서이고 글자가 있는 맨 바깥 요소
+  const pointer = (e) => { try { return getComputedStyle(e).cursor === 'pointer'; } catch (_) { return false; } };
+  let scanned = 0;
+  for (const e of document.querySelectorAll('div,span,li,tr,td,p,strong,em,label,img,dt,dd,h1,h2,h3,h4,svg')) {
+    if (++scanned > 6000) break;
+    if (set.has(e) || !pointer(e)) continue;
+    const p = e.parentElement;
+    if (p && pointer(p) && !(p === document.body)) continue; // 바깥쪽 요소 하나만
+    if (e.closest(sel)) continue; // 이미 목록에 있는 요소 안쪽
+    const txt = (e.innerText || e.getAttribute('aria-label') || e.getAttribute('title') || e.getAttribute('alt') || '').trim();
+    if (!txt) continue;
+    set.add(e);
+  }
+  const all = Array.from(set).filter((e) => !e.closest('#__erpai_overlay') && vis(e));
   all.sort((a, b) => {
     const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
     const ia = ra.bottom > 0 && ra.top < vh ? 0 : 1, ib = rb.bottom > 0 && rb.top < vh ? 0 : 1;
-    return ia - ib || ra.top - rb.top;
+    return ia - ib || ra.top - rb.top || ra.left - rb.left;
   });
   const lines = [];
-  let n = 0;
+  let n = START;
   for (const e of all.slice(0, MAXE)) {
     n++;
     e.setAttribute('data-erpai', String(n));
@@ -59,11 +74,11 @@ function snapshotScript(textRoot) {
     else if (tag === 'input') {
       const t = (e.getAttribute('type') || 'text').toLowerCase();
       kind = t === 'checkbox' ? '체크' : t === 'radio' ? '선택' : (t === 'submit' || t === 'button') ? '단추' : '입력칸(' + t + ')';
-    }
-    let label = clean(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || e.getAttribute('alt') || '', 80);
+    } else if (!role && !['summary'].includes(tag)) kind = '누를 수 있는 줄';
+    let label = clean(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || e.getAttribute('alt') || '', 100);
     if (tag === 'input' || tag === 'textarea') {
-      const id = e.id && document.querySelector('label[for="' + CSS.escape(e.id) + '"]');
-      label = clean((id && id.innerText) || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('name') || '', 60);
+      const lb = e.id && document.querySelector('label[for="' + CSS.escape(e.id) + '"]');
+      label = clean((lb && lb.innerText) || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('name') || '', 60);
     }
     let extra = '';
     if (tag === 'input' || tag === 'textarea') {
@@ -76,7 +91,14 @@ function snapshotScript(textRoot) {
       extra = ' 지금="' + clean(e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : '', 30) + '" 보기=[' + opts.join(' / ') + ']';
     } else if (tag === 'a') {
       const h = e.getAttribute('href') || '';
-      if (h && !h.startsWith('javascript:')) extra = ' → ' + clean(h, 80);
+      if (h && !h.startsWith('javascript:') && h !== '#') extra = ' → ' + clean(h, 80);
+    }
+    const cls = String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className || '');
+    if (/unread|unseen|안읽|읽지/.test(cls + ' ' + (e.getAttribute('aria-label') || ''))) extra += ' [안 읽음 표시]';
+    else if (kind === '누를 수 있는 줄' || role === 'row' || tag === 'tr' || tag === 'li') {
+      const b = e.querySelector('b,strong');
+      let w = 400; try { w = Number(getComputedStyle(b || e).fontWeight) || 400; } catch (_) {}
+      if (w >= 600) extra += ' [굵은 글씨]';
     }
     if (e.disabled || e.getAttribute('aria-disabled') === 'true') extra += ' [못 누름]';
     const r = e.getBoundingClientRect();
@@ -87,8 +109,25 @@ function snapshotScript(textRoot) {
   const root = (rootSel && document.querySelector(rootSel)) || document.body;
   const text = root ? root.innerText.replace(/\\n{3,}/g, '\\n\\n').trim() : '';
   const sy = Math.round(scrollY), sh = Math.round(document.documentElement.scrollHeight);
-  return { title: document.title, url: location.href, elements: lines, count: n, total: all.length, text, scroll: sy + '/' + Math.max(0, sh - vh) };
+  return { title: document.title, url: location.href, frame: ${JSON.stringify(frameLabel)}, elements: lines, count: n - START, last: n, total: all.length, text, scroll: sy + '/' + Math.max(0, sh - vh) };
 })()`;
+}
+
+// 여러 프레임(웹메일·그룹웨어의 iframe)을 읽은 결과를 하나로 합친다.
+function mergeSnapshots(parts) {
+  const main = parts[0] || { title: '', url: '', elements: [], count: 0, total: 0, text: '', scroll: '0/0' };
+  const out = { ...main, elements: [], count: 0, total: 0, text: '' };
+  const texts = [];
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.frame) out.elements.push(`(안쪽 화면: ${p.title || p.url})`);
+    out.elements.push(...(p.elements || []));
+    out.count += p.count || 0;
+    out.total += p.total || 0;
+    if (p.text) texts.push(p.frame ? `--- 안쪽 화면 「${p.title || p.url}」 ---\n${p.text}` : p.text);
+  }
+  out.text = texts.join('\n\n');
+  return out;
 }
 
 // 번호 붙은 요소 하나의 정보(위험 판정용)
@@ -342,8 +381,11 @@ function describe(action, el) {
 
 module.exports = {
   MAX_STEPS,
+  MAX_ELEMENTS,
+  MAX_ELEMENTS_TOTAL,
   RISKY_RE,
   snapshotScript,
+  mergeSnapshots,
   inspectScript,
   highlightScript,
   CLEAR_HIGHLIGHT,

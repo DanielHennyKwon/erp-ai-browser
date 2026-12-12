@@ -230,7 +230,13 @@ function renderMarkdown(el, src) {
   return tables;
 }
 
-function showAnswer(el, answer) {
+// '열어 줘·눌러 줘·입력해 줘'처럼 화면을 실제로 움직이라는 요청인지
+const ACTION_RE = /(열어|눌러|클릭|들어가|입력해|적어\s?줘|채워|골라\s?줘|선택해|체크해|이동해|가\s?줘|넘어가|찾아서\s?(열|눌|들어|보여)|다운로드해|내려받아|검색해\s?줘|스크롤|넘겨\s?줘|닫아\s?줘|펼쳐|켜\s?줘|꺼\s?줘|보내\s?줘|작성해|답장해|읽음\s?처리|옮겨\s?줘|지워\s?줘|삭제해)/;
+function isActionRequest(q) {
+  return ACTION_RE.test(String(q || ''));
+}
+
+function showAnswer(el, answer, handoff) {
   el.className = 'msg ai md';
   const body = document.createElement('div');
   const tables = renderMarkdown(body, answer || '(빈 답)');
@@ -246,6 +252,13 @@ function showAnswer(el, answer) {
     setTimeout(() => { copy.textContent = '답 복사'; }, 1500);
   });
   bar.appendChild(copy);
+  if (handoff) {
+    const go = document.createElement('button');
+    go.textContent = '✦ AI가 직접 하기';
+    go.title = '이 요청을 [맡기기]로 넘겨 AI가 탭에서 실제로 누르고 입력합니다. 누르기 전에 여쭤봅니다.';
+    go.addEventListener('click', () => startAgent(handoff));
+    bar.appendChild(go);
+  }
   if (tables) {
     const xl = document.createElement('button');
     xl.textContent = tables > 1 ? `답의 표 ${tables}개 → 엑셀` : '답의 표 → 엑셀';
@@ -274,7 +287,7 @@ async function ask(req, label) {
   try {
     const res = await api.ask(req);
     if (res.ok) {
-      showAnswer(pending, res.answer);
+      showAnswer(pending, res.answer, req.mode === 'chat' ? req.question : '');
     } else if (res.notConnected) {
       pending.className = 'msg note';
       const s = res.sent || {};
@@ -319,6 +332,13 @@ $('ask-form').addEventListener('submit', (e) => {
   const q = $('question').value.trim();
   if (!q) return;
   $('question').value = '';
+  if (isActionRequest(q)) {
+    // 화면을 움직이라는 요청은 거절하지 않고 맡기기로 넘긴다(안전장치는 맡기기와 같음).
+    addMsg('user', q);
+    addMsg('ok', '화면을 직접 움직이는 일이라 [맡기기]로 넘겨 AI가 실제로 할게요. 누르기 전에 어디를 누를지 보여 드리고 여쭤봐요.');
+    startAgent(q);
+    return;
+  }
   ask({ mode: 'chat', question: q, includePage: $('include-page').checked }, q);
 });
 $('question').addEventListener('keydown', (e) => {
@@ -449,18 +469,33 @@ api.onAgent((st) => {
   }
 });
 
-$('agent-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const goal = $('agent-goal-input').value.trim();
-  if (!goal || agentActive(agentState)) return;
+async function startAgent(goal) {
+  goal = String(goal || '').trim();
+  if (!goal) return false;
+  showPane('agent');
+  if (agentActive(agentState)) {
+    toast('이미 맡긴 일이 있어요. 끝나거나 멈춘 뒤 새로 맡겨 주세요.');
+    $('agent-goal-input').value = goal;
+    return false;
+  }
   $('agent-start').disabled = true;
   try {
     const res = await api.agentStart({ goal, autoSafe: $('agent-auto').checked });
-    if (!res.ok) toast(res.message || '시작하지 못했습니다.');
-    else $('agent-goal-input').value = '';
+    if (!res.ok) {
+      toast(res.message || '시작하지 못했습니다.');
+      $('agent-goal-input').value = goal;
+      return false;
+    }
+    $('agent-goal-input').value = '';
+    return true;
   } finally {
     $('agent-start').disabled = false;
   }
+}
+
+$('agent-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  startAgent($('agent-goal-input').value);
 });
 $('agent-goal-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
