@@ -6,10 +6,11 @@
 const { readErpSession } = require('./erp-session');
 
 // 탭의 글을 읽는다. 사용자가 사이드패널에서 버튼을 누를 때만 불린다.
-async function readPageText(webContents, maxChars) {
+// rootSelector가 있으면 그 부분만 읽는다(ERP는 메뉴를 빼고 본문 '#root .main'만).
+async function readPageText(webContents, maxChars, rootSelector) {
   const script = `(() => {
-    const body = document.body;
-    const text = body ? body.innerText : '';
+    const body = (${JSON.stringify(rootSelector || '')} && document.querySelector(${JSON.stringify(rootSelector || '')})) || document.body;
+    const text = body ? body.innerText.replace(/\\n{3,}/g, '\\n\\n').trim() : '';
     return { title: document.title, url: location.href, text: text.slice(0, ${Number(maxChars) || 20000}), total: text.length };
   })()`;
   try {
@@ -19,10 +20,12 @@ async function readPageText(webContents, maxChars) {
   }
 }
 
-// request: { mode: 'chat'|'summarize'|'explain_erp', question, page: {url,title,text}, tabKind }
+// request: { mode: 'chat'|'summarize'|'explain_erp'|'compare', question, page: {url,title,text}, erpPage?, tabKind }
+// compare: page = 일반 탭(비교 대상), erpPage = ERP 탭 화면
 async function askAI(config, request, erpWebContents, companyId) {
   const page = request.page || {};
-  const sent = { chars: (page.text || '').length, url: page.url || '', title: page.title || '' };
+  const erpPage = request.erpPage || null;
+  const sent = { chars: (page.text || '').length + (erpPage ? (erpPage.text || '').length : 0), url: page.url || '', title: page.title || '' };
 
   if (!config.aiEndpoint) {
     return {
@@ -55,8 +58,9 @@ async function askAI(config, request, erpWebContents, companyId) {
         question: request.question || '',
         tabKind: request.tabKind,
         page: { url: page.url || '', title: page.title || '', text: page.text || '' },
+        ...(erpPage ? { erp_page: { url: erpPage.url || '', title: erpPage.title || '', text: erpPage.text || '' } } : {}),
         company_id: companyId || session.company || null,
-        client: 'erp-ai-browser/0.2',
+        client: 'erp-ai-browser/0.3',
       }),
       signal: controller.signal,
     });

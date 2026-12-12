@@ -153,3 +153,30 @@ test('errorMessage explains a missing server function', () => {
   assert.match(errorMessage(404, {}), /배포되지 않았습니다/);
   assert.equal(errorMessage(403, { error: '이 회사 자료에 접근할 수 없어요' }), '이 회사 자료에 접근할 수 없어요');
 });
+
+test('askAI compare sends the web tab as page and the ERP screen as erp_page', async () => {
+  const tab = fakeErpTab({ 'smb-tax-erp-auth': JSON.stringify({ access_token: 'tok-1', user: { id: 'u' } }) });
+  const sentReqs = [];
+  const realFetch = global.fetch;
+  global.fetch = async (url, opts) => {
+    sentReqs.push({ url, opts });
+    return { ok: true, status: 200, json: async () => ({ answer: '| 항목 | 차이 |\n|---|---|\n| 잔액 | 0 |' }) };
+  };
+  try {
+    const r = await askAI(config, {
+      mode: 'compare', question: '거래처 잔액',
+      page: { url: 'https://bank.example/list', title: '은행', text: '누리출판 1,000' },
+      erpPage: { url: 'https://smb-tax-erp.vercel.app/', title: 'ERP', text: '누리출판 900' },
+      tabKind: 'web',
+    }, tab, 'co1');
+    assert.equal(r.ok, true);
+    const body = JSON.parse(sentReqs[0].opts.body);
+    assert.equal(body.mode, 'compare');
+    assert.equal(body.page.text, '누리출판 1,000');
+    assert.equal(body.erp_page.text, '누리출판 900');
+    assert.equal(body.question, '거래처 잔액');
+    assert.equal(r.sent.chars, '누리출판 1,000'.length + '누리출판 900'.length);
+  } finally {
+    global.fetch = realFetch;
+  }
+});

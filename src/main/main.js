@@ -4,11 +4,15 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
-const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu } = require('electron');
+const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
 const { normalizeInput, isWebUrl, uniqueName } = require('./policy');
 const { readPageText, askAI } = require('./ai');
 const { ErpWatcher } = require('./erp-session');
+const { readTables, defaultFileName } = require('./tables');
+const { buildXlsx, parseMarkdownTables } = require('./xlsx');
+
+const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
 const TOP_HEIGHT = 84; // 탭 줄 36 + 도구 줄 48 (renderer/shell.css와 맞출 것)
 const SIDEBAR_WIDTH = 380;
@@ -202,26 +206,92 @@ function setupIpc() {
 
   // AI: 사용자가 사이드패널에서 누를 때만 탭 글을 읽는다.
   handle('ai:ask', async (req) => {
-    const mode = ['chat', 'summarize', 'explain_erp'].includes(req?.mode) ? req.mode : 'chat';
+    const mode = ['chat', 'summarize', 'explain_erp', 'compare'].includes(req?.mode) ? req.mode : 'chat';
+    const erp = tabs.erp();
+    const read = (t, max) => readPageText(t.view.webContents, max, t.kind === 'erp' ? ERP_MAIN : '');
     let target = null;
-    if (mode === 'explain_erp') target = tabs.erp();
-    else if (mode === 'summarize' || req?.includePage) target = tabs.active();
+    if (mode === 'explain_erp') target = erp;
+    else if (mode === 'summarize' || mode === 'compare' || req?.includePage) target = tabs.active();
 
     let page = null;
-    if (target && isWebUrl(target.view.webContents.getURL())) {
-      page = await readPageText(target.view.webContents, config.maxPageChars);
+    let erpPage = null;
+    if (mode === 'compare') {
+      // 앞에 띄운 일반 탭 글과 ERP 탭 화면 글을 함께 보낸다. 둘 다 사용자가 이미 AI에 보내던 종류의 글이다.
+      if (!target || target.kind !== 'web' || !isWebUrl(target.view.webContents.getURL())) {
+        return { ok: false, message: '비교할 웹 페이지를 일반 탭에 띄운 뒤 그 탭을 보면서 눌러 주세요. ERP 탭은 따로 읽습니다.' };
+      }
+      if (!erp || !isWebUrl(erp.view.webContents.getURL())) return { ok: false, message: 'ERP 탭이 열려 있지 않습니다.' };
+      const half = Math.floor((config.maxPageChars || 20000) * 0.75);
+      page = await read(target, half);
+      erpPage = await read(erp, half);
+      if (!page.text) return { ok: false, message: '지금 탭에서 읽을 글이 없습니다.' };
+      if (!erpPage.text) return { ok: false, message: 'ERP 탭에서 읽을 글이 없습니다. 비교할 ERP 화면을 먼저 열어 주세요.' };
+    } else if (target && isWebUrl(target.view.webContents.getURL())) {
+      page = await read(target, config.maxPageChars);
     }
     if ((mode === 'summarize' || mode === 'explain_erp') && (!page || !page.text)) {
       return { ok: false, message: '읽을 글이 있는 페이지가 아닙니다.' };
     }
-    const erp = tabs.erp();
     return askAI(
       config,
-      { mode, question: String(req?.question || '').slice(0, 4000), page, tabKind: target ? target.kind : null },
+      { mode, question: String(req?.question || '').slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null },
       erp ? erp.view.webContents : null,
       erpWatcher ? erpWatcher.companyId() : null,
     );
   });
+
+  // 표 → 엑셀: 지금 탭의 표를 읽어 이 PC에 .xlsx로 저장한다. AI나 서버로 보내지 않는다.
+  handle('tables:excel', async () => {
+    const t = tabs.active();
+    if (!t || !isWebUrl(t.view.webContents.getURL())) return { ok: false, message: '표를 읽을 수 있는 페이지가 아닙니다.' };
+    const got = await readTables(t.view.webContents, t.kind === 'erp' ? ERP_MAIN : '');
+    if (got.error) return { ok: false, message: `표를 읽지 못했습니다: ${got.error}` };
+    if (!got.tables.length) return { ok: false, message: '이 화면에서 표를 찾지 못했습니다.' };
+    return saveXlsx(got.tables, got.title, t.kind, got.skipped);
+  });
+
+  // AI 답 속의 표 → 엑셀
+  handle('answer:excel', async (markdown) => {
+    const found = parseMarkdownTables(String(markdown || '').slice(0, 200000));
+    if (!found.length) return { ok: false, message: '이 답에는 표가 없습니다.' };
+    return saveXlsx(found, 'AI 답', 'web', 0);
+  });
+
+  handle('clip:copy', (text) => {
+    clipboard.writeText(String(text || '').slice(0, 200000));
+    return true;
+  });
+  // 이 앱이 저장한 파일만 폴더에서 보여 준다.
+  handle('file:show', (p) => {
+    if (savedFiles.has(p)) shell.showItemInFolder(p);
+    return savedFiles.has(p);
+  });
+}
+
+const savedFiles = new Set();
+async function saveXlsx(tables, title, kind, skipped) {
+  const dir = kind === 'erp' ? path.join(app.getPath('documents'), 'ERP') : app.getPath('downloads');
+  fs.mkdirSync(dir, { recursive: true });
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: '엑셀로 저장',
+    defaultPath: path.join(dir, defaultFileName(title)),
+    filters: [{ name: 'Excel 통합 문서', extensions: ['xlsx'] }],
+  });
+  if (canceled || !filePath) return { ok: false, canceled: true, message: '저장을 취소했습니다.' };
+  const file = /\.xlsx$/i.test(filePath) ? filePath : `${filePath}.xlsx`;
+  try {
+    fs.writeFileSync(file, buildXlsx(tables, { title }));
+  } catch (err) {
+    return { ok: false, message: `저장하지 못했습니다: ${err.message || err}` };
+  }
+  savedFiles.add(file);
+  const rows = tables.reduce((n, t) => n + Math.max(0, t.rows.length - 1), 0);
+  return {
+    ok: true,
+    path: file,
+    name: path.basename(file),
+    message: `표 ${tables.length}개(${rows.toLocaleString()}줄)를 시트 ${tables.length}개로 저장했습니다.` + (skipped ? ` 표가 많아 ${skipped}개는 뺐습니다.` : ''),
+  };
 }
 
 // ---------- 단축키 ----------

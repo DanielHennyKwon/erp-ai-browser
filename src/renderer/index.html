@@ -33,13 +33,15 @@
       <span id="ai-status"></span>
     </div>
     <div class="side-actions">
-      <button id="summarize">이 페이지 요약</button>
-      <button id="explain">ERP 화면 설명</button>
+      <button id="summarize" title="지금 탭의 글을 AI가 요약합니다">이 페이지 요약</button>
+      <button id="explain" title="ERP 탭 화면을 AI가 설명합니다">ERP 화면 설명</button>
+      <button id="compare" title="앞에 띄운 일반 탭과 ERP 탭 화면을 AI가 맞춰 봅니다. 아래 칸에 무엇을 볼지 적으면 그 기준으로 비교합니다">웹 ↔ ERP 비교</button>
+      <button id="excel" title="지금 탭의 표를 이 PC에 엑셀 파일로 저장합니다. AI로 보내지 않습니다">표 → 엑셀</button>
     </div>
     <div id="log"></div>
     <form id="ask-form">
       <label class="include"><input id="include-page" type="checkbox" checked /> 지금 탭 내용 함께 보내기</label>
-      <textarea id="question" rows="3" placeholder="지금 보는 탭에 대해 물어보세요 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
+      <textarea id="question" rows="3" placeholder="지금 보는 탭에 대해 물어보세요 (Enter 보내기, Shift+Enter 줄바꿈). 비교할 때는 무엇을 맞춰 볼지 적고 [웹 ↔ ERP 비교]"></textarea>
       <button type="submit" id="send">보내기</button>
     </form>
   </aside>

@@ -20,7 +20,10 @@
 | 권한 요청(위치·카메라·알림 등) | 모두 거절. 클립보드 쓰기·전체화면만 허용 |
 | 크롬으로 열기 | 설치된 크롬으로 지금 페이지를 염. 크롬이 없으면 기본 브라우저 |
 | ERP 로그아웃 버튼 | ERP 파티션의 쿠키·저장소만 지우고 로그인 화면으로 |
-| AI 옆 창: 대화, 이 페이지 요약, ERP 화면 설명 | ERP 서버 함수 `ai-browser`로 보냄. 회사가 ERP에 연결해 둔 AI 계정으로 답함 (아래 참고) |
+| AI 옆 창: 대화, 이 페이지 요약, ERP 화면 설명 | ERP 서버 함수 `ai-browser`로 보냄. 회사가 ERP에 연결해 둔 AI 계정으로 답함 (아래 참고). ERP 화면은 왼쪽 메뉴를 빼고 본문만 읽음 |
+| 웹 ↔ ERP 비교 | 앞에 띄운 일반 탭(은행·홈택스 조회 결과, 거래처가 보낸 자료 등)과 ERP 탭 화면을 AI가 맞춰 보고, 같은 것·다른 것(차액)·한쪽에만 있는 것을 표로 정리. 아래 칸에 "거래처 잔액"처럼 기준을 적으면 그 기준으로 비교 |
+| 표 → 엑셀 | 지금 탭의 표를 모두 읽어 시트 하나에 표 하나씩 .xlsx로 저장(금액은 숫자 칸, 첫 줄 굵게·틀 고정). AI나 서버로 보내지 않고 이 PC에만 저장. ERP 탭은 `문서\ERP`, 일반 탭은 `다운로드`가 기본 위치 |
+| AI 답 정리 | 답을 소제목·목록·표로 보여 줌. [답 복사], 답에 표가 있으면 [답의 표 → 엑셀] |
 
 단축키: `Ctrl+T` 새 탭, `Ctrl+W` 탭 닫기, `Ctrl+L` 주소창, `Ctrl+1` ERP 탭, `F5` 새로고침, `Alt+←/→` 뒤로/앞으로, `Ctrl+Shift+A` AI 옆 창, `F12` 탭 개발자 도구.
 
@@ -38,7 +41,7 @@
 
 3. 창이 뜨면 ERP 탭에서 평소처럼 로그인합니다.
 
-시험(주소 규칙): `npm test`
+시험(주소 규칙, 엑셀 파일, ERP 세션): `npm test`
 
 ## 직원용 설치 안내
 
@@ -134,12 +137,13 @@ apikey: <erpPublishableKey>
 Content-Type: application/json
 
 {
-  "mode": "chat" | "summarize" | "explain_erp",
+  "mode": "chat" | "summarize" | "explain_erp" | "compare",
   "question": "사용자 질문(대화일 때)",
   "tabKind": "erp" | "web" | null,
   "page": { "url": "...", "title": "...", "text": "탭의 글(최대 maxPageChars)" },
+  "erp_page": { "url": "...", "title": "...", "text": "ERP 화면 글 (compare일 때만)" },
   "company_id": "ERP에서 고른 회사 id",
-  "client": "erp-ai-browser/0.2"
+  "client": "erp-ai-browser/0.3"
 }
 
 200 → { "answer": "...", "model": "...", "via": "openrouter" | "operator" }
@@ -149,8 +153,9 @@ Content-Type: application/json
 - AI 계정: 그 회사가 ERP에 연결한 OpenRouter 계정. 없으면 ERP AI 이용(월 구독) 중일 때 운영자 계정. 운영자는 운영자 계정.
 - 권한: 그 회사의 승인된 구성원(이용중)이거나 운영자.
 - 한도: 사람당 하루 200번, ERP AI 이용 회사는 회사당 하루 100번.
-- 기록: 누가, 어느 회사로, 어떤 방식(대화·요약·ERP 설명), 어느 사이트(호스트 이름만), 글자 수, 모델. 페이지 글과 질문 내용은 저장하지 않습니다.
-- 탭의 글은 사용자가 옆 창에서 버튼이나 보내기를 누를 때만 읽습니다. ERP 화면은 "ERP 화면 설명" 버튼으로만 읽습니다.
+- 기록: 누가, 어느 회사로, 어떤 방식(대화·요약·ERP 설명·비교), 어느 사이트(호스트 이름만), 글자 수, 모델. 페이지 글과 질문 내용은 저장하지 않습니다.
+- 탭의 글은 사용자가 옆 창에서 버튼이나 보내기를 누를 때만 읽습니다. ERP 화면은 "ERP 화면 설명"과 "웹 ↔ ERP 비교" 버튼으로만 읽습니다.
+- "표 → 엑셀"과 "답의 표 → 엑셀"은 서버를 부르지 않습니다. 파일은 이 PC에만 저장됩니다.
 
 ## 구조
 
@@ -160,6 +165,8 @@ src/main/tabs.js      탭 관리(탭 하나 = WebContentsView 하나), 주소 �
 src/main/policy.js    ERP 주소 판별, 주소창 입력 처리 (시험: test/policy.test.js)
 src/main/ai.js        탭 글 읽기, AI 서버 함수 호출
 src/main/erp-session.js  ERP 로그인 상태·고른 회사 읽기, 상단 표시 (시험: test/erp-session.test.js)
+src/main/tables.js    화면의 표 읽기(colspan·rowspan 펼침), 저장 파일 이름
+src/main/xlsx.js      표 → .xlsx 파일 만들기(바깥 라이브러리 없음) (시험: test/xlsx.test.js)
 src/preload/          셸 화면에만 붙는 통로 (웹 탭에는 Node 기능 없음)
 src/renderer/         탭 줄, 주소창, AI 옆 창 화면
 ```
