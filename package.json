@@ -8,8 +8,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "dist:win": "electron-builder --win nsis portable",
-    "dist:dir": "electron-builder --dir"
+    "dist:win": "electron-builder --win nsis portable --x64 --publish never",
+    "dist:dir": "electron-builder --dir --publish never"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -18,9 +18,46 @@
   "build": {
     "appId": "com.erpaibrowser.app",
     "productName": "ERP AI Browser",
-    "directories": { "output": "dist" },
-    "files": ["src/**/*", "config.json", "package.json"],
-    "win": { "target": ["nsis", "portable"] },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "config.json",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ERP AI Browser",
+      "installerLanguages": [
+        "ko_KR"
+      ],
+      "language": "1042",
+      "artifactName": "ERP-AI-Browser-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "ERP-AI-Browser-Portable-${version}.${ext}"
+    },
+    "publish": null
   }
 }
