@@ -8,6 +8,7 @@ const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu } = requ
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
 const { normalizeInput, isWebUrl, uniqueName } = require('./policy');
 const { readPageText, askAI } = require('./ai');
+const { ErpWatcher } = require('./erp-session');
 
 const TOP_HEIGHT = 84; // 탭 줄 36 + 도구 줄 48 (renderer/shell.css와 맞출 것)
 const SIDEBAR_WIDTH = 380;
@@ -17,6 +18,7 @@ let shellView = null;
 let tabs = null;
 let sidebarOpen = true;
 let config = null;
+let erpWatcher = null;
 
 // ---------- 설정 ----------
 // 기본값은 앱 안의 config.json, 사용자별 덮어쓰기는 %APPDATA%\ERP AI Browser\config.json.
@@ -81,6 +83,7 @@ function createWindow() {
   tabs = new TabManager({ window: win, config, onChange: (state) => sendToShell('tabs', state) });
 
   win.on('resize', layout);
+  win.on('focus', () => erpWatcher && erpWatcher.check());
   win.on('closed', () => {
     win = null;
   });
@@ -90,8 +93,30 @@ function createWindow() {
     const erp = tabs.createErpTab();
     tabs.activate(erp.id);
     layout();
+    startErpWatcher(erp);
   });
   layout();
+}
+
+// ERP 로그인 상태(누가 어느 회사로 들어와 있는지)를 지켜보고 상단에 띄운다.
+function startErpWatcher(erpTab) {
+  erpWatcher = new ErpWatcher({
+    config,
+    getErpWebContents: () => tabs.erp()?.view.webContents || null,
+    onChange: (info) => {
+      sendToShell('erp-session', { state: info.state, label: info.label });
+      if (info.note) sendToShell('toast', info.note);
+    },
+  });
+  const wc = erpTab.view.webContents;
+  // 로그인·로그아웃·회사 바꾸기는 ERP 화면 안에서 일어나므로 페이지 변화 때마다 다시 읽는다.
+  const soon = () => setTimeout(() => erpWatcher.check(), 800);
+  wc.on('did-stop-loading', soon);
+  wc.on('did-navigate-in-page', soon);
+  wc.on('input-event', (_e, input) => {
+    if (input.type === 'mouseUp' || (input.type === 'keyUp' && input.key === 'Enter')) soon();
+  });
+  erpWatcher.start();
 }
 
 function layout() {
@@ -166,6 +191,7 @@ function setupIpc() {
   on('erp:logout', async () => {
     // ERP 파티션의 쿠키·저장소만 지운다. 일반 탭은 그대로.
     await session.fromPartition(ERP_PARTITION).clearStorageData();
+    if (erpWatcher) erpWatcher.reset();
     const erp = tabs.erp();
     if (erp) {
       erp.view.webContents.loadURL(config.erpUrl).catch(() => {});
@@ -193,6 +219,7 @@ function setupIpc() {
       config,
       { mode, question: String(req?.question || '').slice(0, 4000), page, tabKind: target ? target.kind : null },
       erp ? erp.view.webContents : null,
+      erpWatcher ? erpWatcher.companyId() : null,
     );
   });
 }

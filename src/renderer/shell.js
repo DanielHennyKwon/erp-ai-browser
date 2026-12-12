@@ -116,10 +116,17 @@ function toast(text) {
 }
 api.onToast(toast);
 
+// ERP 로그인 상태: 회사 이름·사용자 이름 (토큰은 셸로 오지 않는다)
+api.onErpSession((info) => {
+  const el = $('erp-who');
+  el.className = 'who ' + (info.state || '');
+  el.textContent = info.label || '';
+});
+
 api.onInit((info) => {
   aiConnected = !!info.aiConnected;
   document.body.classList.toggle('no-sidebar', !info.sidebarOpen);
-  $('ai-status').textContent = aiConnected ? 'ERP 서버 경유' : 'AI 서버 연결 전';
+  $('ai-status').textContent = aiConnected ? '회사 AI 계정 · ERP 서버 경유' : 'AI 서버 연결 전';
   if (!aiConnected) {
     addMsg('note', 'AI 서버 함수가 아직 연결되지 않았습니다. 버튼을 누르면 어떤 글을 보낼지까지만 확인합니다.');
   }

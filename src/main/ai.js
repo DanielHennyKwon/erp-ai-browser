@@ -1,6 +1,9 @@
 'use strict';
-// AI 연결부: 사이드패널 요청을 받아 ERP 서버 함수로 보낸다.
+// AI 연결부: 사이드패널 요청을 받아 ERP 서버 함수(ai-browser)로 보낸다.
+// 서버 함수가 ERP 로그인 토큰으로 사용자를 확인하고, 그 회사가 ERP에 연결해 둔 AI 계정으로 답한다.
 // AI 키는 이 PC에 두지 않는다. config.aiEndpoint가 비어 있으면 "연결 전" 상태로 답한다.
+
+const { readErpSession } = require('./erp-session');
 
 // 탭의 글을 읽는다. 사용자가 사이드패널에서 버튼을 누를 때만 불린다.
 async function readPageText(webContents, maxChars) {
@@ -16,29 +19,8 @@ async function readPageText(webContents, maxChars) {
   }
 }
 
-// ERP 로그인 토큰을 ERP 탭에서 읽는다 (Supabase가 localStorage에 두는 sb-*-auth-token).
-// 서버 함수가 "누가 물었는지" 알 수 있게 하려는 것이며, 토큰은 메모리에서만 쓰고 저장하지 않는다.
-// TODO(3번 로그인 점검): ERP 소스에서 저장 방식이 맞는지 확인할 것.
-async function readErpAccessToken(erpWebContents) {
-  if (!erpWebContents) return null;
-  const script = `(() => {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (/^sb-.+-auth-token$/.test(k)) {
-        try { const v = JSON.parse(localStorage.getItem(k)); return v && (v.access_token || (v.currentSession && v.currentSession.access_token)) || null; } catch (e) { return null; }
-      }
-    }
-    return null;
-  })()`;
-  try {
-    return await erpWebContents.executeJavaScript(script, true);
-  } catch {
-    return null;
-  }
-}
-
 // request: { mode: 'chat'|'summarize'|'explain_erp', question, page: {url,title,text}, tabKind }
-async function askAI(config, request, erpWebContents) {
+async function askAI(config, request, erpWebContents, companyId) {
   const page = request.page || {};
   const sent = { chars: (page.text || '').length, url: page.url || '', title: page.title || '' };
 
@@ -51,13 +33,16 @@ async function askAI(config, request, erpWebContents) {
     };
   }
 
-  const token = await readErpAccessToken(erpWebContents);
+  // ERP 로그인 토큰은 요청할 때마다 ERP 탭에서 새로 읽는다 (ERP가 자동으로 갱신해 둔 최신 토큰).
+  const session = await readErpSession(erpWebContents);
+  const token = session && session.loggedIn ? session.accessToken : null;
   if (!token) {
-    return { ok: false, message: 'ERP에 로그인한 뒤 다시 눌러 주세요.', sent };
+    return { ok: false, message: 'ERP 탭에서 로그인한 뒤 다시 눌러 주세요.', sent };
   }
 
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
-  if (config.aiApiKeyHeader) headers.apikey = config.aiApiKeyHeader;
+  const apikey = config.erpPublishableKey || config.aiApiKeyHeader;
+  if (apikey) headers.apikey = apikey;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60000);
@@ -70,13 +55,14 @@ async function askAI(config, request, erpWebContents) {
         question: request.question || '',
         tabKind: request.tabKind,
         page: { url: page.url || '', title: page.title || '', text: page.text || '' },
-        client: 'erp-ai-browser/0.1',
+        company_id: companyId || session.company || null,
+        client: 'erp-ai-browser/0.2',
       }),
       signal: controller.signal,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      return { ok: false, message: data.error || `서버 오류 (${res.status})`, sent };
+      return { ok: false, message: errorMessage(res.status, data), code: data.code || null, sent };
     }
     return { ok: true, answer: String(data.answer || ''), sent };
   } catch (err) {
@@ -87,4 +73,12 @@ async function askAI(config, request, erpWebContents) {
   }
 }
 
-module.exports = { readPageText, askAI };
+// 서버 응답 오류를 사용자에게 보일 문장으로 바꾼다.
+function errorMessage(status, data) {
+  if (data && typeof data.error === 'string' && data.error) return data.error;
+  if (status === 404) return 'ERP 쪽 AI 서버 함수(ai-browser)가 아직 배포되지 않았습니다.';
+  if (status === 401) return 'ERP 로그인이 끝났습니다. ERP 탭을 새로고침하거나 다시 로그인해 주세요.';
+  return `서버 오류 (${status})`;
+}
+
+module.exports = { readPageText, askAI, errorMessage };
