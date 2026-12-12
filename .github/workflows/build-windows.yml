@@ -1,0 +1,97 @@
+name: Windows 설치 파일
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 의존성 설치
+        run: npm ci
+
+      - name: 시험
+        run: npm test
+
+      - name: 태그와 package.json 버전 확인
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          want="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$want" ]; then
+            echo "태그 $GITHUB_REF_NAME 와 package.json 버전 $want 이 다릅니다." >&2
+            exit 1
+          fi
+
+      - name: 설치 파일 만들기
+        run: npm run dist:win
+        env:
+          # 서명 인증서가 없으므로 서명은 건너뜁니다.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: 확인값(SHA-256) 만들기
+        shell: bash
+        run: |
+          cd dist
+          sha256sum *.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: 빌드 결과물 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: ERP-AI-Browser-windows
+          path: |
+            dist/*.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    # v로 시작하는 태그를 올리면 비공개 저장소 안에 릴리스를 만듭니다.
+    # 저장소가 비공개라 릴리스도 저장소 권한이 있는 사람만 봅니다.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ERP-AI-Browser-windows
+          path: dist
+      - name: 저장소가 비공개인지 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)
+          if [ "$private" != "true" ]; then
+            echo "저장소가 공개 상태라 릴리스를 만들지 않습니다." >&2
+            exit 1
+          fi
+      - name: 릴리스 만들기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.exe dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "ERP AI Browser $GITHUB_REF_NAME" \
+            --notes "Windows 설치 파일입니다. 설치 방법은 README의 '직원용 설치 안내'를 보세요."
