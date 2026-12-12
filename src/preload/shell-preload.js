@@ -26,4 +26,5 @@ contextBridge.exposeInMainWorld('browserApi', {
   onSidebar: listen('sidebar'),
   onToast: listen('toast'),
   onFocusAddress: listen('focus-address'),
+  onErpSession: listen('erp-session'),
 });
