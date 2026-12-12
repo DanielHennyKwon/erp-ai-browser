@@ -142,6 +142,124 @@ function addMsg(kind, text) {
   return el;
 }
 
+// AI 답(간단한 마크다운)을 화면 요소로 그린다. HTML로 해석하지 않고 글자로만 넣는다.
+const NUM_CELL = /^[-+△(]?[\d,.]+\)?\s*(원|%|건|명)?$/;
+function inline(parent, text) {
+  const parts = String(text).split(/(\*\*[^*]+\*\*)/g);
+  for (const p of parts) {
+    if (!p) continue;
+    if (/^\*\*[^*]+\*\*$/.test(p)) {
+      const b = document.createElement('b');
+      b.textContent = p.slice(2, -2);
+      parent.appendChild(b);
+    } else {
+      parent.appendChild(document.createTextNode(p.replace(/`([^`]*)`/g, '$1')));
+    }
+  }
+}
+function renderMarkdown(el, src) {
+  el.textContent = '';
+  const L = String(src || '').split(/\r?\n/);
+  const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  let tables = 0;
+  for (let i = 0; i < L.length;) {
+    const l = L[i];
+    if (/^\s*$/.test(l)) { i++; continue; }
+    let m;
+    if ((m = /^(#{1,6})\s+(.*)/.exec(l))) {
+      const h = document.createElement(m[1].length <= 2 ? 'h3' : 'h4');
+      inline(h, m[2]);
+      el.appendChild(h);
+      i++;
+      continue;
+    }
+    if (/^\s*\|/.test(l) && i + 1 < L.length && /^\s*\|?\s*:?-{2,}/.test(L[i + 1])) {
+      const wrap = document.createElement('div');
+      wrap.className = 'tbl';
+      const table = document.createElement('table');
+      const tr = document.createElement('tr');
+      for (const c of cells(l)) { const th = document.createElement('th'); inline(th, c); tr.appendChild(th); }
+      table.appendChild(tr);
+      i += 2;
+      while (i < L.length && /^\s*\|/.test(L[i])) {
+        const r = document.createElement('tr');
+        for (const c of cells(L[i])) {
+          const td = document.createElement('td');
+          if (NUM_CELL.test(c)) td.className = 'n';
+          inline(td, c);
+          r.appendChild(td);
+        }
+        table.appendChild(r);
+        i++;
+      }
+      wrap.appendChild(table);
+      el.appendChild(wrap);
+      tables++;
+      continue;
+    }
+    if (/^\s*([-*•]|\d+[.)])\s+/.test(l)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(l);
+      const list = document.createElement(ordered ? 'ol' : 'ul');
+      const re = ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*•]\s+/;
+      while (i < L.length && re.test(L[i])) {
+        const li = document.createElement('li');
+        inline(li, L[i].replace(re, ''));
+        list.appendChild(li);
+        i++;
+      }
+      el.appendChild(list);
+      continue;
+    }
+    const p = document.createElement('p');
+    inline(p, l);
+    i++;
+    while (i < L.length && !/^\s*$/.test(L[i]) && !/^(#{1,6}\s|\s*\||\s*[-*•]\s|\s*\d+[.)]\s)/.test(L[i])) {
+      p.appendChild(document.createElement('br'));
+      inline(p, L[i]);
+      i++;
+    }
+    el.appendChild(p);
+  }
+  return tables;
+}
+
+function showAnswer(el, answer) {
+  el.className = 'msg ai md';
+  const body = document.createElement('div');
+  const tables = renderMarkdown(body, answer || '(빈 답)');
+  el.textContent = '';
+  el.appendChild(body);
+  const bar = document.createElement('div');
+  bar.className = 'msg-actions';
+  const copy = document.createElement('button');
+  copy.textContent = '답 복사';
+  copy.addEventListener('click', async () => {
+    await api.copy(answer);
+    copy.textContent = '복사했어요';
+    setTimeout(() => { copy.textContent = '답 복사'; }, 1500);
+  });
+  bar.appendChild(copy);
+  if (tables) {
+    const xl = document.createElement('button');
+    xl.textContent = tables > 1 ? `답의 표 ${tables}개 → 엑셀` : '답의 표 → 엑셀';
+    xl.addEventListener('click', async () => showSaved(await api.answerToExcel(answer)));
+    bar.appendChild(xl);
+  }
+  el.appendChild(bar);
+}
+
+// 엑셀 저장 결과 알림 (폴더 열기 단추)
+function showSaved(res) {
+  if (!res || res.canceled) return;
+  if (!res.ok) { addMsg('note', res.message || '저장하지 못했습니다.'); return; }
+  const el = addMsg('ok', `${res.message}\n${res.name}`);
+  const open = document.createElement('button');
+  open.textContent = '폴더 열기';
+  open.style.marginLeft = '6px';
+  open.addEventListener('click', () => api.showFile(res.path));
+  el.appendChild(open);
+}
+
 async function ask(req, label) {
   addMsg('user', label);
   const pending = addMsg('ai', '…');
@@ -149,7 +267,7 @@ async function ask(req, label) {
   try {
     const res = await api.ask(req);
     if (res.ok) {
-      pending.textContent = res.answer || '(빈 답)';
+      showAnswer(pending, res.answer);
     } else if (res.notConnected) {
       pending.className = 'msg note';
       const s = res.sent || {};
@@ -169,11 +287,26 @@ async function ask(req, label) {
 }
 
 function setBusy(b) {
-  for (const id of ['summarize', 'explain', 'send']) $(id).disabled = b;
+  for (const id of ['summarize', 'explain', 'compare', 'send']) $(id).disabled = b;
 }
 
 $('summarize').addEventListener('click', () => ask({ mode: 'summarize' }, '이 페이지 요약'));
 $('explain').addEventListener('click', () => ask({ mode: 'explain_erp' }, 'ERP 화면 설명'));
+$('compare').addEventListener('click', () => {
+  const q = $('question').value.trim();
+  $('question').value = '';
+  ask({ mode: 'compare', question: q }, q ? `웹 ↔ ERP 비교: ${q}` : '웹 ↔ ERP 비교');
+});
+$('excel').addEventListener('click', async () => {
+  $('excel').disabled = true;
+  try {
+    showSaved(await api.tablesToExcel());
+  } catch (err) {
+    addMsg('note', `오류: ${err.message || err}`);
+  } finally {
+    $('excel').disabled = false;
+  }
+});
 $('ask-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const q = $('question').value.trim();
