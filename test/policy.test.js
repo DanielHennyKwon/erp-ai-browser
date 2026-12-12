@@ -1,0 +1,42 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const { isErpUrl, isErpAppUrl, isWebUrl, normalizeInput, uniqueName } = require('../src/main/policy');
+
+const config = { erpUrl: 'https://smb-tax-erp.vercel.app/', erpExtraHostSuffixes: ['.supabase.co'] };
+
+test('ERP 주소 판별', () => {
+  assert.equal(isErpUrl('https://smb-tax-erp.vercel.app/dashboard', config), true);
+  assert.equal(isErpUrl('https://abc.supabase.co/auth/v1/token', config), true);
+  assert.equal(isErpUrl('https://supabase.co/', config), false);
+  assert.equal(isErpUrl('https://evil-supabase.co/', config), false);
+  assert.equal(isErpUrl('http://smb-tax-erp.vercel.app/', config), false);
+  assert.equal(isErpUrl('https://smb-tax-erp.vercel.app.evil.com/', config), false);
+  assert.equal(isErpUrl('https://www.naver.com/', config), false);
+});
+
+test('ERP 본 화면 주소', () => {
+  assert.equal(isErpAppUrl('https://smb-tax-erp.vercel.app/x', config), true);
+  assert.equal(isErpAppUrl('https://abc.supabase.co/', config), false);
+});
+
+test('웹 주소', () => {
+  assert.equal(isWebUrl('https://a.com'), true);
+  assert.equal(isWebUrl('file:///C:/x'), false);
+  assert.equal(isWebUrl('javascript:alert(1)'), false);
+});
+
+test('주소창 입력 처리', () => {
+  const s = 'https://www.google.com/search?q=';
+  assert.equal(normalizeInput('naver.com', s), 'https://naver.com');
+  assert.equal(normalizeInput('https://hometax.go.kr', s), 'https://hometax.go.kr');
+  assert.equal(normalizeInput('부가세 신고 기한', s), s + encodeURIComponent('부가세 신고 기한'));
+  assert.equal(normalizeInput('file:///etc/passwd', s), s + encodeURIComponent('file:///etc/passwd'));
+  assert.equal(normalizeInput('  ', s), null);
+});
+
+test('다운로드 이름 겹침', () => {
+  const have = new Set(['a.xlsx', 'a (1).xlsx']);
+  assert.equal(uniqueName('a.xlsx', (n) => have.has(n)), 'a (2).xlsx');
+  assert.equal(uniqueName('b.pdf', (n) => have.has(n)), 'b.pdf');
+});

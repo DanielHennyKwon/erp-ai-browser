@@ -1,0 +1,8 @@
+{
+  "erpUrl": "https://smb-tax-erp.vercel.app/",
+  "erpExtraHostSuffixes": [".supabase.co"],
+  "searchUrl": "https://www.google.com/search?q=",
+  "aiEndpoint": "",
+  "aiApiKeyHeader": "",
+  "maxPageChars": 20000
+}
