@@ -40,6 +40,7 @@ class AgentRun {
     this.note = '';
     this.stopped = false;
     this.prevRisky = false; // 바로 앞 단계가 되돌리기 어려운 동작이었는지(확인 창 '확인' 단추가 이어받음)
+    this.runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); // 작업 화면에서 같은 실행을 한 번만 기록하려고(0.9.0)
     this.taxGuide = TG.match(this.goal); // 목표에서 찾은 세목(홈택스·위택스 안내용)
     this.undos = []; // 되돌리기 기록(최근 A.UNDO_MAX개). 되돌리기 어려운 단계는 넣지 않는다
     this.undoQueue = 0; // 실행 중에 누른 되돌리기(지금 단계가 끝나면 처리)
@@ -47,6 +48,7 @@ class AgentRun {
 
   state() {
     return {
+      runId: this.runId,
       goal: this.goal,
       tabId: this.tabId,
       status: this.status,

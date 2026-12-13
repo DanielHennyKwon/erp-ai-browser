@@ -70,11 +70,14 @@
   </div>
 
   <aside id="sidebar">
-    <div class="side-head">
-      <div class="brand"><span class="spark">✦</span><strong>AI 도우미</strong></div>
-      <span id="ai-status"></span>
+    <!-- 작업 머리(0.9.0): 작업 제목 ▾(지난 작업), 새 작업, 창 접기 -->
+    <div class="task-head">
+      <button id="task-title-btn" class="task-title" title="지난 작업 보기"><span id="task-title">새 작업</span><span class="caret">▾</span></button>
+      <span class="sp"></span>
+      <button id="task-new" class="icon-btn" title="새 작업">✎</button>
+      <button id="task-collapse" class="icon-btn" title="AI 창 접기">⇥</button>
     </div>
-    <p class="ai-note">답은 Claude(생성형 AI)가 만든 참고 자료예요. 사실과 다를 수 있으니 확인해 주세요.</p>
+    <div id="task-menu" class="task-menu" hidden></div>
     <!-- 어떤 AI로 물을지(0.7.0): ERP 연결 AI(서버 경유) 또는 내 ChatGPT 구독. 0.7.1부터 기본 숨김(본사 AI는 Claude API만) -->
     <div id="ai-source" class="ai-source" hidden>
       <label for="ai-source-sel">AI</label>
@@ -98,7 +101,7 @@
       </div>
       <p class="cg-msg" id="cg-msg"></p>
     </div>
-    <div class="seg" role="tablist">
+    <div class="seg" role="tablist" hidden>
       <button id="seg-ask" class="on" role="tab">물어보기</button>
       <button id="seg-agent" role="tab">✦ 맡기기 <span class="beta">AI가 직접</span></button>
       <button id="seg-routines" role="tab" title="내린 지시를 다시 보고, 마디로 저장해 세트·루틴으로 묶어 정해진 때 다시 실행합니다">📋 지시함</button>
@@ -106,7 +109,7 @@
 
     <!-- 물어보기 -->
     <section id="pane-ask" class="pane">
-      <div class="side-actions">
+      <div class="side-actions" hidden>
         <button id="summarize" class="chip" title="지금 탭의 글을 AI가 요약합니다">이 페이지 요약</button>
         <button id="explain" class="chip" title="ERP 탭 화면을 AI가 설명합니다">ERP 화면 설명</button>
         <button id="compare" class="chip" title="앞에 띄운 일반 탭과 ERP 탭 화면을 AI가 맞춰 봅니다. 아래 칸에 무엇을 볼지 적으면 그 기준으로 비교합니다">웹 ↔ ERP 비교</button>
@@ -116,12 +119,32 @@
         <button id="tax-guide" class="chip" title="홈택스·위택스 세목별 신고 메뉴 경로와 화면 단계를 보여 줍니다. 제출·납부·전자서명은 직접 하셔야 해요">신고 안내</button>
       </div>
       <div id="log"></div>
+      <div id="task-empty" class="task-empty">
+        <div class="logo">✦</div>
+        <p class="ai-note">답은 Claude(생성형 AI)가 만든 참고 자료예요. 사실과 다를 수 있으니 확인해 주세요.</p>
+      </div>
+      <div id="agent-slot"></div>
       <form id="ask-form" class="composer">
-        <textarea id="question" rows="3" placeholder="물어보세요. '안 읽은 메일 열어 줘'처럼 시키면 AI가 직접 해요 (Enter 보내기)"></textarea>
-        <div class="composer-foot">
-          <label class="include"><input id="include-page" type="checkbox" checked /> 지금 탭 내용 함께 보내기</label>
-          <button type="submit" id="send" class="primary">보내기</button>
+        <div class="tab-cards">
+          <div id="tab-card" class="tab-card" title="이 탭 내용을 함께 보냅니다. ×를 누르면 빼고 물어요">
+            <span id="tc-icon" class="tc-icon"></span>
+            <span class="tc-text"><b id="tc-title"></b><span id="tc-host"></span></span>
+            <button type="button" id="tc-x" class="tc-x" title="이 탭 내용 빼기">×</button>
+          </div>
+          <button type="button" id="tc-add" class="tc-add" hidden>＋ 지금 탭 넣기</button>
         </div>
+        <textarea id="question" rows="2" placeholder="AI 도우미에게 물어보세요. '안 읽은 메일 열어 줘'처럼 시키면 AI가 직접 해요"></textarea>
+        <input id="include-page" type="checkbox" checked hidden />
+        <div class="composer-foot">
+          <button type="button" id="plus-btn" class="icon-btn" title="빠른 작업: 요약·ERP 설명·비교·엑셀·신고 안내·지시함">＋</button>
+          <button type="button" id="perm-btn" class="perm-btn" title="AI가 직접 할 때 얼마나 여쭤볼지"><span id="perm-label">먼저 묻기</span> ▾</button>
+          <span class="sp"></span>
+          <span id="ai-status" class="model"></span>
+          <button type="button" id="task-stop" class="danger sm" hidden>멈추기</button>
+          <button type="submit" id="send" class="send" title="보내기 (Enter)">↑</button>
+        </div>
+        <div id="plus-menu" class="pop" hidden></div>
+        <div id="perm-menu" class="pop" hidden></div>
       </form>
     </section>
 
@@ -143,6 +166,7 @@
 
     <!-- 업무 지시함·루틴 -->
     <section id="pane-routines" class="pane" hidden>
+      <div class="pane-head"><button id="rt-back" class="link">← 작업으로</button><b>📋 지시함</b></div>
       <div id="rt-off" class="rt-off" hidden></div>
       <div id="rt-body">
         <div id="rt-running" class="rt-running" hidden></div>
@@ -192,6 +216,12 @@
     </section>
 
     <!-- 맡기기 -->
+    <!-- 모든 작업(0.9.0) -->
+    <section id="pane-tasks" class="pane" hidden>
+      <div class="pane-head"><button id="tasks-back" class="link">← 작업으로</button><b>모든 작업</b><span class="sp"></span><button id="tasks-new2" class="link">✎ 새 작업</button></div>
+      <div id="tasks-body" class="tasks-body"></div>
+    </section>
+
     <section id="pane-agent" class="pane" hidden>
       <div id="agent-intro" class="intro">
         <p><b>AI가 지금 탭을 함께 보면서 대신 눌러 줍니다.</b> 한 단계씩 진행하고, 누르기 전에 어디를 누를지 화면에 보라색 상자로 보여 드립니다.</p>
