@@ -128,7 +128,11 @@ api.onErpSession((info) => {
   const el = $('erp-who');
   el.className = 'who ' + (info.state || '');
   el.textContent = info.label || '';
+  // 양도·상속·증여 메뉴는 ERP 로그인이 확인된 뒤에만 보인다(0.6.4)
+  $('asset-tax').hidden = !info.confirmed;
+  if (!info.confirmed) for (const b of document.querySelectorAll('.msg.guide.asset')) b.remove();
 });
+$('asset-tax').hidden = true;
 
 api.onInit((info) => {
   aiConnected = !!info.aiConnected;
@@ -384,6 +388,7 @@ function saveAssetChecks(key, set) {
 }
 async function showAssetTax(taxId, typeId) {
   const menu = await api.assetMenu();
+  if (!menu || menu.locked) { addMsg('note', (menu && menu.message) || 'ERP에 로그인하면 양도·상속·증여 메뉴를 쓸 수 있어요.'); return; }
   const box = el('div', 'msg guide asset md');
   box.appendChild(el('div', 'guide-title', '양도·상속·증여 신고 도우미'));
   const taxRow = el('div', 'asset-taxes');
@@ -619,6 +624,11 @@ function renderAgent(st) {
   badge.className = `badge ${st.status}`;
   badge.textContent = STATUS_TEXT[st.status] || st.status;
   $('agent-show').hidden = !active;
+  const undoN = (st.undo || []).length;
+  const ub = $('agent-undo');
+  ub.hidden = !undoN;
+  ub.textContent = `↶ 되돌리기 (${undoN}/${st.undoMax || 10})`;
+  ub.title = undoN ? `다음에 되돌릴 단계: ${st.undo[undoN - 1].label}` : '';
 
   const list = $('agent-steps');
   list.textContent = '';
@@ -627,7 +637,9 @@ function renderAgent(st) {
     const dot = el('span', 'dot', s.status === 'ok' || s.status === 'done' ? '✓' : s.status === 'failed' || s.status === 'blocked' ? '!' : s.status === 'skipped' ? '–' : '');
     li.appendChild(dot);
     const lbl = el('div', 'lbl', s.label || s.action || '');
-    if (s.note && NOTE_BADGE[s.note]) lbl.appendChild(el('span', 'risk risky', NOTE_BADGE[s.note]));
+    if (s.undone) lbl.appendChild(el('span', 'risk undone', '되돌림'));
+    else if (s.auto && s.status === 'ok') lbl.appendChild(el('span', 'risk auto', s.undoable ? '자동 · 되돌릴 수 있음' : '자동'));
+    else if (s.note && NOTE_BADGE[s.note]) lbl.appendChild(el('span', 'risk risky', NOTE_BADGE[s.note]));
     else if (s.risk && RISK_TEXT[s.risk]) lbl.appendChild(el('span', `risk ${s.risk}`, RISK_TEXT[s.risk]));
     li.appendChild(lbl);
     if (s.thought && s.status !== 'thinking') li.appendChild(el('div', 'why', s.thought));
@@ -734,6 +746,10 @@ $('agent-goal-input').addEventListener('keydown', (e) => {
 });
 $('agent-stop').addEventListener('click', () => api.agentStop());
 $('agent-show').addEventListener('click', () => api.agentShowTab());
+$('agent-undo').addEventListener('click', async () => {
+  const r = await api.agentUndo();
+  if (r && r.message) toast(r.message);
+});
 $('agent-auto').addEventListener('change', () => api.agentAuto($('agent-auto').checked));
 for (const b of document.querySelectorAll('.ex')) {
   b.addEventListener('click', () => {
@@ -1000,6 +1016,19 @@ async function renderGuard() {
   if (!v.canEdit) form.appendChild(el('div', 'why', '보기만 할 수 있어요. 대표·관리자·운영자로 ERP에 로그인하면 바꿀 수 있어요.'));
   const out = el('div', 'why');
   form.appendChild(out);
+  // 모든 역할 공통: 브라우저를 켤 때 ERP 로그인 지우기(0.6.4)
+  form.appendChild(el('h4', '', '브라우저를 켤 때 (모든 역할 공통)'));
+  const fresh = document.createElement('input');
+  fresh.type = 'checkbox';
+  fresh.checked = v.startFresh !== false;
+  fresh.disabled = !v.canEdit;
+  row('앞 사람 ERP 로그인 지우고 시작', fresh);
+  form.appendChild(el('div', 'why', '켜면 브라우저를 켤 때마다 ERP 로그인이 지워져 켠 사람이 새로 로그인해요. 다른 사람으로 로그인하면 앞 사람의 일반 탭 로그인과 보관함도 닫혀요.'));
+  fresh.addEventListener('change', async () => {
+    const r = await api.guardStartFresh(fresh.checked);
+    out.textContent = r.message || '';
+    if (!r.ok) fresh.checked = !fresh.checked;
+  });
   save.addEventListener('click', async () => {
     const r = await api.guardSave(guardRole, { idleMinutes: Number(idle.value), idleAction: act.value, onSystemLock: sys.checked, unlock: unl.value, relogin: rel.value });
     out.textContent = r.message || '';

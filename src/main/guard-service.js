@@ -83,6 +83,7 @@ class GuardService {
       unlock: this.policy().unlock,
       hasPin: !!this.d.hasPin(),
       helloAvail: this.helloAvail,
+      startFresh: this.settings.startFresh,
     };
   }
 
@@ -102,6 +103,15 @@ class GuardService {
     this._save();
     this._emit();
     return { ok: true, message: `${G.ROLE_NAME[role]} 보호 설정을 저장했어요.`, policy: this.settings.roles[role] };
+  }
+
+  // 브라우저를 켤 때 앞 사람 ERP 로그인 지우기(0.6.4)
+  setStartFresh(v) {
+    if (!G.canEdit(this.d.currentRole())) return { ok: false, message: '이 설정은 대표·관리자·운영자로 ERP에 로그인했을 때만 바꿀 수 있어요.' };
+    this.settings.startFresh = !!v;
+    this._save();
+    this._emit();
+    return { ok: true, message: v ? '브라우저를 켤 때마다 ERP 로그인을 지워요. 켠 사람이 새로 로그인해요.' : '브라우저를 꺼도 ERP 로그인을 남겨 둬요.' };
   }
 
   reset(role) {

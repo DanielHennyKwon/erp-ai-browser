@@ -7,6 +7,13 @@ const TG = require('./tax-guide');
 const { maskRrn } = require('./erp-guide');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const urlOf = (tab) => {
+  try {
+    return tab && tab.wc && typeof tab.wc.getURL === 'function' ? tab.wc.getURL() : '';
+  } catch {
+    return '';
+  }
+};
 
 class AgentRun {
   // deps: {
@@ -34,6 +41,8 @@ class AgentRun {
     this.stopped = false;
     this.prevRisky = false; // 바로 앞 단계가 되돌리기 어려운 동작이었는지(확인 창 '확인' 단추가 이어받음)
     this.taxGuide = TG.match(this.goal); // 목표에서 찾은 세목(홈택스·위택스 안내용)
+    this.undos = []; // 되돌리기 기록(최근 A.UNDO_MAX개). 되돌리기 어려운 단계는 넣지 않는다
+    this.undoQueue = 0; // 실행 중에 누른 되돌리기(지금 단계가 끝나면 처리)
   }
 
   state() {
@@ -43,6 +52,8 @@ class AgentRun {
       status: this.status,
       result: this.result,
       autoSafe: this.autoSafe,
+      undo: this.undos.map((u) => ({ no: u.no, label: u.label })),
+      undoMax: A.UNDO_MAX,
       steps: this.steps.map((s) => ({ ...s })),
     };
   }
@@ -80,6 +91,85 @@ class AgentRun {
   setAutoSafe(v) {
     this.autoSafe = !!v;
     this._emit();
+  }
+
+  // ---------- 되돌리기 ----------
+  // 사용자가 [되돌리기]를 누름. 진행 중이면 지금 단계가 끝난 뒤 처리한다.
+  async undo() {
+    if (!this.undos.length) return { ok: false, message: '되돌릴 단계가 없어요' };
+    if (this.status === 'running' && !this.stopped) {
+      this.undoQueue = Math.min(this.undos.length, this.undoQueue + 1);
+      return { ok: true, queued: true, message: '지금 단계가 끝나면 되돌릴게요' };
+    }
+    return this._undoOne();
+  }
+
+  async _undoOne() {
+    const u = this.undos.pop();
+    if (!u) return { ok: false, message: '되돌릴 단계가 없어요' };
+    const tab = this.d.getTab(u.tabId);
+    const step = this.steps[u.no - 1];
+    let res = { ok: false, error: '작업하던 탭이 닫혀서 되돌리지 못했어요' };
+    try {
+      if (tab && (u.kind === 'value' || u.kind === 'check')) {
+        const main = tab.wc.mainFrame;
+        const frame = u.frameUrl && main && main.framesInSubtree ? main.framesInSubtree.find((f) => f.url === u.frameUrl && !f.detached) : null;
+        const code = A.restoreScript({ ...u.info, kind: u.kind });
+        res = (await (frame ? frame.executeJavaScript(code, true) : this._js(tab, code))) || { ok: false, error: '되돌리지 못했어요' };
+      } else if (tab && u.kind === 'nav') {
+        if (urlOf(tab) !== u.url) {
+          const h = tab.wc.navigationHistory;
+          if (h && h.canGoBack && h.canGoBack() && typeof h.getEntryAtIndex === 'function' && h.getActiveIndex() > 0 && (h.getEntryAtIndex(h.getActiveIndex() - 1) || {}).url === u.url) h.goBack();
+          else tab.wc.loadURL(u.url).catch(() => {});
+          await this._settle(tab);
+        }
+        res = { ok: true };
+      }
+    } catch (err) {
+      res = { ok: false, error: String(err.message || err) };
+    }
+    if (step) {
+      step.undone = !!res.ok;
+      if (!res.ok) step.error = `되돌리기 실패: ${res.error}`;
+    }
+    if (res.ok) {
+      this.history.push(`사용자가 되돌림: ${u.label} (이 단계는 다시 하지 마세요)`);
+      this.note = `사용자가 "${u.label}" 단계를 되돌렸어요. 같은 단계를 다시 하지 말고 다른 방법을 찾거나 사용자에게 물어보세요.`;
+      if (tab) this.tabId = u.tabId;
+    }
+    this._emit();
+    return res.ok ? { ok: true, message: `되돌렸어요: ${u.label}` } : { ok: false, message: res.error };
+  }
+
+  // 실행 전에 되돌릴 정보를 적어 둔다.
+  async _undoBefore(tab, action, el) {
+    const kind = A.undoKind(action, el);
+    if (!kind) return null;
+    const rec = { kind, tabId: tab.id, url: urlOf(tab) };
+    if (kind === 'nav' && !rec.url) return null;
+    if (kind === 'value' || kind === 'check') {
+      try {
+        rec.info = await this._jsAt(tab, action.id, A.undoInfoScript(action.id));
+      } catch {
+        rec.info = null;
+      }
+      if (!rec.info || rec.info.secret) return null;
+      const hit = (this.frames || []).find((r) => action.id >= r.from && action.id <= r.to);
+      rec.frameUrl = hit && hit.frame && hit.frame !== tab.wc.mainFrame ? hit.frame.url : '';
+    }
+    return rec;
+  }
+
+  // 실행이 끝난 뒤 되돌리기 기록에 넣는다. 주소가 그대로인 화면 안 누르기는 되돌릴 것이 없어 넣지 않는다.
+  _undoAfter(rec, step, tabAfter) {
+    if (!rec) return;
+    if (rec.kind === 'nav') {
+      const now = urlOf(tabAfter && tabAfter.id === rec.tabId ? tabAfter : this.d.getTab(rec.tabId));
+      if (!now || now === rec.url) return;
+    }
+    this.undos.push({ ...rec, no: step.no, label: step.action || step.label });
+    while (this.undos.length > A.UNDO_MAX) this.undos.shift();
+    step.undoable = true;
   }
 
   _wait(kind) {
@@ -154,6 +244,11 @@ class AgentRun {
     try {
       for (let n = 1; n <= A.MAX_STEPS; n++) {
         if (this.stopped) break;
+        while (this.undoQueue > 0 && this.undos.length) {
+          this.undoQueue--;
+          await this._undoOne();
+        }
+        this.undoQueue = 0;
         const tab = this.d.getTab(this.tabId);
         if (!tab) throw new Error('작업하던 탭이 닫혔어요');
         await this._overlay(true);
@@ -247,7 +342,9 @@ class AgentRun {
           continue;
         }
 
-        if (A.needsApproval(risk, action, this.autoSafe)) {
+        const ask = A.needsApproval(risk, action, this.autoSafe, el);
+        if (!ask && this.autoSafe && !['scroll', 'wait'].includes(action.type)) step.auto = true;
+        if (ask) {
           if (action.id) {
             try {
               await this._jsAt(tab, action.id, A.highlightScript(action.id, risk === 'risky' ? '확인 필요: 되돌리기 어려울 수 있어요' : 'AI가 누르려는 곳', risk === 'risky'));
@@ -282,12 +379,14 @@ class AgentRun {
         step.status = 'running';
         this._emit();
         const since = this.d.maxTabId ? this.d.maxTabId() : 0;
+        const undoRec = risk === 'risky' ? null : await this._undoBefore(tab, action, el);
         const out = await this._execute(tab, action);
         if (this.stopped) break;
         this.prevRisky = out.ok && risk === 'risky';
         if (out.ok) {
           step.status = 'ok';
           this.history.push(`${step.action} → 됨`);
+          this._undoAfter(undoRec, step, this.d.getTab(this.tabId));
           // 누른 뒤 새 창(새 탭)이 열렸으면 그 탭으로 따라간다(세무 프로그램의 '새창으로 열기' 메뉴 등).
           const opened = this.d.openedBy && ['click', 'enter', 'type'].includes(action.type) ? this.d.openedBy(tab.id, since) : null;
           if (opened && opened.id !== this.tabId) {

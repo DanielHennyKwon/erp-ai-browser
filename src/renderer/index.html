@@ -132,7 +132,7 @@
       <div id="agent-run" hidden>
         <div class="run-head">
           <div class="run-goal" id="agent-goal"></div>
-          <div class="run-meta"><span id="agent-badge" class="badge"></span><button id="agent-show" class="link">탭 보기</button></div>
+          <div class="run-meta"><span id="agent-badge" class="badge"></span><button id="agent-show" class="link">탭 보기</button><button id="agent-undo" class="link" hidden title="AI가 한 단계를 하나씩 되돌립니다(최근 10번까지). 저장·제출처럼 되돌리기 어려운 단계는 들어 있지 않아요">↶ 되돌리기</button></div>
         </div>
         <ol id="agent-steps"></ol>
         <div id="agent-card"></div>
@@ -141,7 +141,7 @@
       <form id="agent-form" class="composer">
         <textarea id="agent-goal-input" rows="3" placeholder="맡길 일을 적어 주세요. 예) 국세청 사이트에서 이 거래처 사업자 상태 확인해 줘"></textarea>
         <div class="composer-foot">
-          <label class="include" title="스크롤, 페이지 이동, 일반 탭의 평범한 링크 누르기는 묻지 않고 진행합니다. 입력과 ERP 탭의 동작, 저장·제출 같은 단추는 계속 여쭤봅니다."><input id="agent-auto" type="checkbox" /> 안전한 단계는 묻지 않기</label>
+          <label class="include" title="되돌릴 수 있는 단계(입력·고르기·평범한 누르기·이동, ERP는 칸 입력·고르기·메뉴 링크)는 묻지 않고 AI가 판단해 실행하고, 최근 10번까지 [되돌리기]로 되돌릴 수 있어요. 저장·삭제·제출·결제·덮어쓰기 단추와 ERP의 다른 단추는 계속 여쭤보고, 비밀번호 칸·홈택스 제출·납부·서명은 하지 않아요."><input id="agent-auto" type="checkbox" checked /> 묻지 않고 판단해서 실행 (최근 10번 되돌리기)</label>
           <button type="submit" id="agent-start" class="primary">맡기기</button>
           <button type="button" id="agent-stop" class="danger" hidden>멈추기</button>
         </div>
