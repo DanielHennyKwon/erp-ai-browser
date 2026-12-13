@@ -256,3 +256,9 @@ body.lock-erp #lock .lock-bar { background: #7c2d12; }
 .asset-rates .basis { color: var(--muted, #6b7280); font-size: 11px; margin-top: 2px; }
 .asset-rates .lvl { display: inline-block; margin-top: 3px; }
 .asset-rates .lvl { font-size: 11px; padding: 0 6px; border-radius: 8px; font-weight: 700; background: var(--warn-bg); color: var(--warn); }
+
+/* 0.6.6 회사별 ERP AI 남은 사용량 */
+.quota { flex: none; font-size: 12px; padding: 3px 9px; border-radius: 12px; background: #eef6ee; color: #1f6f35; white-space: nowrap; margin-right: 2px; }
+.quota.low { background: var(--warn-bg); color: var(--warn); }
+.quota.over { background: #fdecec; color: #b42318; font-weight: 600; }
+.quota[hidden] { display: none; }

@@ -7,7 +7,7 @@ const { spawn } = require('node:child_process');
 const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage, powerMonitor } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
 const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, uniqueName } = require('./policy');
-const { readPageText, askAI } = require('./ai');
+const { readPageText, askAI, askQuota } = require('./ai');
 const { ErpWatcher } = require('./erp-session');
 const { readTables, defaultFileName } = require('./tables');
 const { buildXlsx, parseMarkdownTables } = require('./xlsx');
@@ -172,6 +172,20 @@ function createWindow() {
   layout();
 }
 
+// 회사별 ERP AI 남은 사용량(0.6.6): 서버에 묻고 상단에 띄운다. 로그인 전·확인 전이면 숨긴다.
+let quotaKey = '';
+async function refreshQuota(force) {
+  const uid = erpWatcher ? erpWatcher.confirmedUserId() : null;
+  const cid = erpWatcher ? erpWatcher.companyId() : null;
+  if (!uid) { quotaKey = ''; sendToShell('ai-quota', null); return; }
+  const key = `${uid}:${cid || ''}`;
+  if (!force && key === quotaKey) return;
+  quotaKey = key;
+  const erp = tabs && tabs.erp();
+  const q = await askQuota(config, erp ? erp.view.webContents : null, cid);
+  sendToShell('ai-quota', q);
+}
+
 // ERP 로그인 상태(누가 어느 회사로 들어와 있는지)를 지켜보고 상단에 띄운다.
 function startErpWatcher(erpTab) {
   erpWatcher = new ErpWatcher({
@@ -180,6 +194,7 @@ function startErpWatcher(erpTab) {
     onChange: (info) => {
       sendToShell('erp-session', { state: info.state, label: info.label, confirmed: !!(erpWatcher && erpWatcher.confirmedUserId()) });
       if (info.note) sendToShell('toast', info.note);
+      refreshQuota(); // 회사별 ERP AI 남은 사용량(0.6.6). 로그인·회사가 바뀌면 다시 묻는다.
       // 서버가 로그인을 확인해 준 사람의 보관함만 연다. 로그아웃·다른 사람이면 닫는다.
       if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
       // 다시 로그인 보호: 서버가 확인한 로그인일 때만
@@ -458,12 +473,14 @@ function setupIpc() {
     // 세율·공제를 물으면 현행 법령으로 대조한 표를 함께 보낸다(0.6.5). AI가 옛 세율로 답하지 않게.
     const rateTax = mode === 'chat' ? RT.taxFor(userQ) : null;
     if (rateTax) question = `${question}\n아래 표는 현행 법령 원문으로 대조한 값입니다. 세율·공제는 이 표를 따르고 근거 조문을 함께 쓰세요. "확인 필요" 표시는 그렇게 밝혀 주세요.\n${RT.compact(rateTax, 1800)}`;
-    return askAI(
+    const out = await askAI(
       config,
       { mode, question: question.slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null },
       erp ? erp.view.webContents : null,
       erpWatcher ? erpWatcher.companyId() : null,
     );
+    if (out && out.quota) sendToShell('ai-quota', out.quota); // 답할 때마다 남은 사용량 고침
+    return out;
   });
 
   // 신고 안내(홈택스·위택스): 세목 목록, 지금 탭이 홈택스·위택스인지, 목표 글에 맞는 세목
@@ -576,7 +593,10 @@ function agentDeps() {
     openedBy: (id, since) => wrap(tabs.openedBy(id, since)),
     ask: ({ question, page, tabKind }) => {
       const erp = tabs.erp();
-      return askAI(config, { mode: 'chat', question, page, tabKind }, erp ? erp.view.webContents : null, erpWatcher ? erpWatcher.companyId() : null);
+      return askAI(config, { mode: 'chat', question, page, tabKind }, erp ? erp.view.webContents : null, erpWatcher ? erpWatcher.companyId() : null).then((out) => {
+        if (out && out.quota) sendToShell('ai-quota', out.quota);
+        return out;
+      });
     },
     emit: (st) => {
       sendToShell('agent', st);

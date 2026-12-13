@@ -378,24 +378,7 @@ class VaultUi {
       },
     });
     items.push({ type: 'separator' });
-    let shown = 0;
-    const build = (node) => {
-      const out = [];
-      for (const c of node.children) {
-        if (shown >= MENU_LIMIT) {
-          out.push({ label: '… 더 보기는 [북마크 관리]에서', click: () => this.openManager('bookmarks') });
-          break;
-        }
-        shown++;
-        if (c.type === 'folder') out.push({ label: menuLabel(c.title), submenu: c.children.length ? build(c) : [{ label: '(비어 있음)', enabled: false }] });
-        else out.push({ label: menuLabel(c.title), toolTip: c.url, click: () => this.openUrl(c.url, { newTab: false }) });
-      }
-      return out;
-    };
-    const tree = build(this.vault.bookmarkTree().root);
-    if (tree.length) items.push(...tree);
-    else items.push({ label: '아직 북마크가 없어요', enabled: false });
-    items.push({ type: 'separator' });
+    // 북마크·폴더 목록은 주소 줄 아래 북마크 줄 한 곳에만 보인다(0.6.6). 이 메뉴는 관리 도구만.
     items.push({ label: '북마크 관리…', click: () => this.openManager('bookmarks') });
     items.push({ label: '가져오기', submenu: this._importItems() });
     items.push({ label: 'HTML 파일로 내보내기…', click: () => this.exportHtmlDialog() });
