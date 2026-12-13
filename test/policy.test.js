@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { isErpUrl, isErpAppUrl, isWebUrl, normalizeInput, uniqueName } = require('../src/main/policy');
 
-const config = { erpUrl: 'https://smb-tax-erp.vercel.app/', erpExtraHostSuffixes: ['.supabase.co'] };
+const config = { erpUrl: 'https://smb-tax-erp.vercel.app/', erpExtraHostSuffixes: ['.supabase.co'], erpLoginHosts: ['kauth.kakao.com', 'nid.naver.com', 'accounts.google.com'] };
 
 test('ERP 주소 판별', () => {
   assert.equal(isErpUrl('https://smb-tax-erp.vercel.app/dashboard', config), true);
@@ -13,6 +13,13 @@ test('ERP 주소 판별', () => {
   assert.equal(isErpUrl('http://smb-tax-erp.vercel.app/', config), false);
   assert.equal(isErpUrl('https://smb-tax-erp.vercel.app.evil.com/', config), false);
   assert.equal(isErpUrl('https://www.naver.com/', config), false);
+  // 간편 로그인 화면(정확히 같은 호스트만)
+  assert.equal(isErpUrl('https://kauth.kakao.com/oauth/authorize?x=1', config), true);
+  assert.equal(isErpUrl('https://nid.naver.com/oauth2.0/authorize', config), true);
+  assert.equal(isErpUrl('https://accounts.google.com/o/oauth2/v2/auth', config), true);
+  assert.equal(isErpUrl('https://mail.google.com/', config), false);
+  assert.equal(isErpUrl('https://kauth.kakao.com.evil.com/', config), false);
+  assert.equal(isErpUrl('http://accounts.google.com/', config), false);
 });
 
 test('ERP 본 화면 주소', () => {

@@ -205,7 +205,7 @@ $('asset-tax').hidden = true;
 api.onInit((info) => {
   aiConnected = !!info.aiConnected;
   document.body.classList.toggle('no-sidebar', !info.sidebarOpen);
-  $('ai-status').textContent = aiConnected ? '회사 AI 계정 · ERP 서버 경유' : 'AI 서버 연결 전';
+  $('ai-status').textContent = aiConnected ? '회사 AI(Claude) · ERP 서버 경유' : 'AI 서버 연결 전';
   api.chatgptState().then(renderChatGpt).catch(() => {});
   if (!aiConnected) {
     addMsg('note', 'AI 서버 함수가 아직 연결되지 않았습니다. 버튼을 누르면 어떤 글을 보낼지까지만 확인합니다.');
@@ -236,6 +236,9 @@ function renderChatGpt(st) {
   const prev = cg;
   cg = st;
   const sel = $('ai-source-sel');
+  // 0.7.1: 본사 AI는 Claude API만. 설정에서 허용한 경우에만 ChatGPT 선택이 보인다
+  $('ai-source').hidden = !st.allowed;
+  if (!st.allowed) { $('cg-panel').hidden = true; $('cg-inuse').hidden = true; return; }
   const using = st.connected && st.use && st.erp;
   sel.value = using || (cgShowPanel && !st.connected) ? 'chatgpt' : 'erp';
   sel.disabled = !st.erp || !st.available;
@@ -249,7 +252,7 @@ function renderChatGpt(st) {
   $('cg-cancel').hidden = !st.connecting;
   $('cg-who').textContent = st.connected ? `ChatGPT 연결됨${st.email ? `: ${st.email}` : ''}` : '';
   if (st.needsLogin && !st.connecting) $('cg-msg').textContent = 'ChatGPT 연결이 끝났어요. 다시 연결해 주세요.';
-  if (aiConnected || using) $('ai-status').textContent = using ? '내 ChatGPT 구독 · 이 PC에서 OpenAI로 바로' : '회사 AI 계정 · ERP 서버 경유';
+  if (aiConnected || using) $('ai-status').textContent = using ? '내 ChatGPT 구독 · 이 PC에서 OpenAI로 바로' : '회사 AI(Claude) · ERP 서버 경유';
   if (st.connected && (!prev || !prev.connected || prev.email !== st.email)) fillModels(st.model);
   if (using && !st.welcomed && !document.querySelector('.msg.cg-welcome')) {
     const el = addMsg('note cg-welcome', '이제 AI 옆 창의 질문은 ChatGPT 구독 사용량에서 나가요. ERP AI 사용량에는 잡히지 않아요. 이 앱이 쓸 수 있는 양은 ChatGPT 설정 > 사용량에서 정할 수 있어요.');

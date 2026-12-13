@@ -17,6 +17,8 @@ function isErpUrl(raw, config) {
   const erp = parseUrl(config.erpUrl);
   if (!erp) return false;
   if (u.host === erp.host) return true;
+  // ERP의 간편 로그인(카카오·네이버·구글) 화면은 ERP 탭 안에서 열고 돌아온다(0.7.1). 정확히 같은 호스트만
+  if ((config.erpLoginHosts || []).includes(u.host)) return true;
   const suffixes = config.erpExtraHostSuffixes || [];
   return suffixes.some((s) => s.startsWith('.') && u.hostname.endsWith(s) && u.hostname.length > s.length);
 }
