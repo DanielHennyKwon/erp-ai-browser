@@ -78,3 +78,73 @@ test('탭 읽은 결과를 글로', () => {
   assert.match(t, /\[1\] 단추 "조회"/);
   assert.match(t, /화면에 더 있음 3개/);
 });
+
+// ---------- 0.6.0: 설계서 4장 안전장치 ----------
+const link = (label, href) => ({ tag: 'a', type: '', autocomplete: '', name: '', label, href, disabled: false, inForm: false, formSubmit: '' });
+
+test('덮어쓰기 단추(위하고 이름)는 어느 탭이든 빨간 확인 + 문구', () => {
+  for (const l of ['조정반영(F7)', '새로불러오기', '불러오기', '재계산', '완료', '전표추가', '전표삭제', '일괄 반영', '초기화', '마감취소', '이월', '전자신고', '파일 올리기', '데이터백업', '기수변경']) {
+    const w = A.assess({ type: 'click', id: 1 }, btn(l), 'web');
+    assert.equal(w.risk, 'risky', l);
+    if (!/삭제|올리기|마감/.test(l)) assert.equal(w.note, 'overwrite', l);
+    assert.equal(A.classify({ type: 'click', id: 1 }, btn(l), 'erp'), 'risky', l);
+  }
+  assert.match(A.NOTE_TEXT.overwrite, /이미 넣은 값이 바뀔 수 있습니다/);
+  // 조회·검사는 덮어쓰기가 아님
+  assert.equal(A.classify({ type: 'click', id: 1 }, btn('검사시작(F3)'), 'web'), 'safe');
+  assert.equal(A.classify({ type: 'click', id: 1 }, btn('조회'), 'erp'), 'erp');
+  // 메뉴 링크 이름(연말정산·전자신고 메뉴)은 덮어쓰기로 보지 않음
+  assert.equal(A.classify({ type: 'click', id: 1 }, link('연말정산', 'https://erp.example/#/ye'), 'web'), 'safe');
+  assert.equal(A.classify({ type: 'click', id: 1 }, link('연말정산', 'https://erp.example/#/ye'), 'erp'), 'erp');
+});
+
+test('확인 창의 [확인]은 앞 단계가 위험했으면 위험을 이어받음', () => {
+  assert.deepEqual(A.assess({ type: 'click', id: 2 }, btn('확인'), 'web', { prevRisky: true }), { risk: 'risky', note: 'confirm' });
+  assert.equal(A.classify({ type: 'click', id: 2 }, btn('확인'), 'web', { prevRisky: false }), 'safe');
+  assert.equal(A.classify({ type: 'click', id: 2 }, btn('예'), 'erp', { prevRisky: true }), 'risky');
+  assert.equal(A.classify({ type: 'click', id: 2 }, btn('확인하러 가기'), 'web', { prevRisky: true }), 'safe');
+});
+
+test('마감 화면에서는 입력·저장이 빨간 확인', () => {
+  assert.ok(A.isClosedScreen('원천징수이행상황신고서 2026년 11월 [마감]'));
+  assert.ok(A.isClosedScreen('서식 상태: 마감됨'));
+  assert.ok(!A.isClosedScreen('마감해야 장부에 들어갑니다'), 'ERP 안내 문구는 마감 화면이 아님');
+  const ctx = { closed: true };
+  assert.deepEqual(A.assess({ type: 'type', id: 1, text: '1' }, input(), 'web', ctx), { risk: 'risky', note: 'closed' });
+  assert.deepEqual(A.assess({ type: 'select', id: 1, option: 'x' }, input({ tag: 'select' }), 'erp', ctx), { risk: 'risky', note: 'closed' });
+  assert.deepEqual(A.assess({ type: 'click', id: 1 }, btn('저장'), 'web', ctx), { risk: 'risky', note: 'closed' });
+  assert.equal(A.classify({ type: 'click', id: 1 }, btn('다음 달'), 'web', ctx), 'safe', '이동·조회는 그대로');
+});
+
+test('홈택스·위택스: 제출·납부·서명·로그인·동의는 AI가 누르지 않음', () => {
+  const ctx = { site: 'hometax' };
+  for (const l of ['신고서 제출하기', '납부하기', '전자서명', '공동·금융인증서 로그인', '간편인증 로그인', '카드 결제']) {
+    assert.deepEqual(A.assess({ type: 'click', id: 1 }, btn(l), 'web', ctx), { risk: 'blocked', note: 'tax' }, l);
+  }
+  assert.deepEqual(A.assess({ type: 'click', id: 1 }, input({ type: 'checkbox', label: '위 내용을 확인하였으며 동의합니다' }), 'web', ctx), { risk: 'blocked', note: 'tax' });
+  assert.deepEqual(A.assess({ type: 'enter', id: 1 }, input({ formSubmit: '제출' }), 'web', ctx), { risk: 'blocked', note: 'tax' });
+  // 메뉴 이동·조회는 되고, 저장은 빨간 확인
+  assert.equal(A.classify({ type: 'click', id: 1 }, link('양도소득세 신고', 'https://hometax.go.kr/x'), 'web', ctx), 'safe');
+  assert.equal(A.classify({ type: 'click', id: 1 }, btn('이대로 신고하기'), 'web', ctx), 'risky');
+  // 다른 사이트에서는 막지 않음(빨간 확인)
+  assert.equal(A.classify({ type: 'click', id: 1 }, btn('납부하기'), 'web', {}), 'risky');
+});
+
+test('캔버스 표는 숫자 없음 표시, 읽은 줄은 붙임', () => {
+  const base = { url: 'https://x.kr/', title: 'X', scroll: '0/0', count: 0, total: 0, elements: [], text: '급여자료입력' };
+  assert.match(A.snapshotToText({ ...base, canvases: 2 }), /표 글 없음\(캔버스 2개\)/);
+  assert.match(A.snapshotToText({ ...base, canvases: 1, grid: '사원\t지급액\n홍길동\t3,000,000' }), /캔버스 표에서 읽은 줄[\s\S]*홍길동/);
+  const merged = A.mergeSnapshots([{ ...base, canvases: 1 }, { ...base, frame: 'frame', canvases: 2, grid: 'a\tb' }]);
+  assert.equal(merged.canvases, 3);
+  assert.equal(merged.grid, 'a\tb');
+});
+
+test('질문에 홈택스 안내·마감 규칙이 들어가고 한도 안', () => {
+  const q = A.buildQuestion({ goal: '원천세 신고 화면 찾아 줘', history: [], tabKind: 'web', stepNo: 1, site: 'hometax', guide: '[원천세] 경로: 세금신고 → 원천세 신고', closed: true });
+  assert.match(q, /일반 웹\(홈택스\)/);
+  assert.match(q, /마감 표시 있음/);
+  assert.match(q, /세금신고 → 원천세 신고/);
+  assert.match(q, /사용자가 직접/);
+  const big = A.buildQuestion({ goal: '가'.repeat(5000), history: Array(30).fill('나'.repeat(300)), tabKind: 'web', stepNo: 3, note: '다'.repeat(900), site: 'wetax', guide: '라'.repeat(3000) });
+  assert.ok(big.length <= 4000);
+});

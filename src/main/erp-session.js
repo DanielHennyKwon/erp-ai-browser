@@ -11,6 +11,7 @@
 
 const SESSION_KEYS = ['smb-tax-erp-auth'];
 const COMPANY_KEY = 'smbtax-curbiz';
+const FY_SELECT_ID = 'fySel'; // ERP 화면의 회계연도 고르기
 const ACTIVE = '이용중';
 
 // ERP 탭 안에서 실행할 읽기 스크립트. 세션 JSON에서 필요한 값만 꺼낸다.
@@ -27,13 +28,16 @@ function readScript() {
     }
     let company = null;
     try { company = localStorage.getItem(${JSON.stringify(COMPANY_KEY)}); } catch (e) {}
-    if (!raw) return { loggedIn: false, company };
+    // 화면에 회계연도 고르기(fySel)가 있으면 고른 연도·기수를 읽는다(예: "2026년 · 제28기").
+    let fy = null;
+    try { const f = document.getElementById(${JSON.stringify(FY_SELECT_ID)}); if (f && f.selectedOptions && f.selectedOptions[0]) fy = String(f.selectedOptions[0].text || '').replace(/\s+/g, ' ').trim().slice(0, 40) || null; } catch (e) {}
+    if (!raw) return { loggedIn: false, company, fy };
     try {
       const v = JSON.parse(raw);
       const s = v && (v.access_token ? v : v.currentSession);
       if (!s || !s.access_token) return { loggedIn: false, company };
-      return { loggedIn: true, accessToken: s.access_token, expiresAt: s.expires_at || null, userId: s.user && s.user.id || null, company };
-    } catch (e) { return { loggedIn: false, company }; }
+      return { loggedIn: true, accessToken: s.access_token, expiresAt: s.expires_at || null, userId: s.user && s.user.id || null, company, fy };
+    } catch (e) { return { loggedIn: false, company, fy }; }
   })()`;
 }
 
@@ -117,7 +121,7 @@ function describe(session, identity) {
   }
   if (identity.operator) return { state: 'in', label: `운영자 · ${identity.userName}` };
   if (!identity.company) return { state: 'in', label: '연결된 회사 없음' };
-  const name = identity.company.name + (identity.company.active ? '' : ' (승인 대기)');
+  const name = identity.company.name + (identity.company.active ? '' : ' (승인 대기)') + (session.fy ? ` · ${session.fy}` : '');
   return { state: 'in', label: identity.userName ? `${name} · ${identity.userName}` : name };
 }
 
@@ -151,6 +155,11 @@ class ErpWatcher {
     return this.session.userId || jwtSub(this.session.accessToken);
   }
 
+  // 지금 고른 회계연도 글(예: "2026년 · 제28기"). 모르면 null
+  fiscalYear() {
+    return this.session && this.session.loggedIn ? this.session.fy || null : null;
+  }
+
   // 지금 회사 id (AI 요청에 실어 보냄)
   companyId() {
     return this.identity && this.identity.ok && this.identity.company ? this.identity.company.id : this.session?.company || null;
@@ -164,9 +173,15 @@ class ErpWatcher {
       if (!s) return; // 읽을 수 없는 순간(로딩 중)은 넘어간다
       const sig = s.loggedIn ? `in:${s.userId || jwtSub(s.accessToken)}:${s.company || ''}` : 'out';
       const wasIn = this.session && this.session.loggedIn;
+      // 회계연도는 화면에 고르기가 있을 때만 읽히므로, 안 보이면 마지막으로 본 값을 쓴다.
+      if (!s.fy && this.session && this.session.fy && s.loggedIn) s.fy = this.session.fy;
+      const fyChanged = !!(this.session && this.session.fy !== s.fy);
       this.session = s;
       const tokenChanged = s.loggedIn && this.identity && !this.identity.ok && this.identity.reason === 'expired';
-      if (sig === this.sig && !tokenChanged) return;
+      if (sig === this.sig && !tokenChanged) {
+        if (fyChanged && this.identity) this._emit(null);
+        return;
+      }
       this.sig = sig;
       this.identity = null;
       if (s.loggedIn) {

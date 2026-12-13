@@ -48,6 +48,8 @@
         <button id="explain" class="chip" title="ERP 탭 화면을 AI가 설명합니다">ERP 화면 설명</button>
         <button id="compare" class="chip" title="앞에 띄운 일반 탭과 ERP 탭 화면을 AI가 맞춰 봅니다. 아래 칸에 무엇을 볼지 적으면 그 기준으로 비교합니다">웹 ↔ ERP 비교</button>
         <button id="excel" class="chip" title="지금 탭의 표를 이 PC에 엑셀 파일로 저장합니다. AI로 보내지 않습니다">표 → 엑셀</button>
+        <button id="reconcile" class="chip" title="ERP 탭 화면에 걸린 자료 연결 규칙(급여 계정 = 급여대장 같은 R1~R20)을 AI가 화면 숫자로 맞춰 봅니다">연결 점검</button>
+        <button id="tax-guide" class="chip" title="홈택스·위택스 세목별 신고 메뉴 경로와 화면 단계를 보여 줍니다. 제출·납부·전자서명은 직접 하셔야 해요">신고 안내</button>
       </div>
       <div id="log"></div>
       <form id="ask-form" class="composer">
@@ -66,6 +68,8 @@
         <ul>
           <li>ERP 탭에서는 모든 클릭·입력을 먼저 여쭤봅니다.</li>
           <li>저장·삭제·제출·신고·결제 같은 단추는 빨간 상자로 표시하고 꼭 확인받습니다.</li>
+          <li>반영·새로불러오기·재계산·일괄처럼 이미 넣은 값을 덮어쓸 수 있는 단추, 마감된 화면의 입력도 빨간 확인을 거칩니다.</li>
+          <li>홈택스·위택스의 신고서 제출·납부·전자서명·인증서 로그인은 AI가 누르지 않습니다. 직접 하신 뒤 [계속]을 누르세요.</li>
           <li>비밀번호·카드번호 칸은 AI가 입력하지 않습니다.</li>
           <li>일하는 동안 다른 탭을 써도 됩니다. AI는 맡긴 탭에서만 움직입니다.</li>
         </ul>
@@ -73,6 +77,7 @@
           <button class="ex chip">이 페이지에서 사업자등록번호 조회하는 곳 찾아 줘</button>
           <button class="ex chip">ERP에서 이번 달 매출 화면 열어 줘</button>
           <button class="ex chip">이 표에서 금액이 가장 큰 거래 3건 찾아 줘</button>
+          <button class="ex chip">홈택스에서 원천세 신고 화면까지 찾아가 줘</button>
         </div>
       </div>
       <div id="agent-run" hidden>

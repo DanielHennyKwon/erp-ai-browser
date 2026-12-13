@@ -3,6 +3,8 @@
 // Electron 객체는 deps로 받아서, 시험에서는 가짜 탭으로 돌릴 수 있다.
 
 const A = require('./agent');
+const TG = require('./tax-guide');
+const { maskRrn } = require('./erp-guide');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -15,6 +17,8 @@ class AgentRun {
   //   ask({question, page, tabKind}) → {ok, answer, message}
   //   emit(state)                              // 셸로 진행 상황
   //   textRoot(kind)                           // 화면 글을 읽을 영역
+  //   maxTabId() → 지금까지 만든 탭 번호 중 가장 큰 것(선택)
+  //   openedBy(tabId, sinceId) → 그 탭이 새 창으로 연 탭 {id, kind, wc} | null (선택)
   // }
   constructor(deps, { goal, tabId, autoSafe }) {
     this.d = deps;
@@ -28,6 +32,8 @@ class AgentRun {
     this.pending = null; // {resolve, kind:'approve'|'answer'}
     this.note = '';
     this.stopped = false;
+    this.prevRisky = false; // 바로 앞 단계가 되돌리기 어려운 동작이었는지(확인 창 '확인' 단추가 이어받음)
+    this.taxGuide = TG.match(this.goal); // 목표에서 찾은 세목(홈택스·위택스 안내용)
   }
 
   state() {
@@ -159,13 +165,16 @@ class AgentRun {
         } catch (err) {
           throw new Error(`탭을 읽지 못했어요: ${err.message || err}`);
         }
-        const page = { url: snap.url, title: snap.title, text: A.snapshotToText(snap) };
+        const page = { url: snap.url, title: snap.title, text: maskRrn(A.snapshotToText(snap)) };
+        const site = TG.taxSiteOf(snap.url);
+        const closed = A.isClosedScreen(snap.text);
+        const guide = site ? TG.compact(this.taxGuide || TG.match(snap.title), 900) : '';
         step.label = 'AI가 다음 단계를 고르는 중';
         this._emit();
 
         let parsed = null;
         for (let tries = 0; tries < 2 && !parsed; tries++) {
-          const question = A.buildQuestion({ goal: this.goal, history: this.history, tabKind: tab.kind, stepNo: n, note: tries ? '지난 답의 형식이 틀렸어요. JSON 블록 하나만 답하세요.' : this.note });
+          const question = A.buildQuestion({ goal: this.goal, history: this.history, tabKind: tab.kind, stepNo: n, note: tries ? '지난 답의 형식이 틀렸어요. JSON 블록 하나만 답하세요.' : this.note, site, guide, closed });
           const res = await this.d.ask({ question, page, tabKind: tab.kind });
           if (this.stopped) break;
           if (!res || !res.ok) throw new Error((res && res.message) || 'AI가 답하지 못했어요');
@@ -186,8 +195,11 @@ class AgentRun {
           }
         }
         // ERP 탭에서 바깥 주소로 이동하려면 새 일반 탭에서 한다.
-        let risk = A.classify(action, el, tab.kind);
+        const judged = A.assess(action, el, tab.kind, { site, closed, prevRisky: this.prevRisky });
+        let risk = judged.risk;
         if (action.type === 'navigate' && tab.kind === 'erp' && !this.d.isErpUrl(action.url)) risk = 'safe';
+        step.note = judged.note;
+        step.warn = A.NOTE_TEXT[judged.note] || '';
         step.thought = parsed.thought;
         step.label = parsed.label || A.describe(action, el);
         step.action = A.describe(action, el);
@@ -219,11 +231,13 @@ class AgentRun {
         }
 
         if (risk === 'blocked') {
+          const tax = judged.note === 'tax';
           step.status = 'blocked';
-          step.error = '비밀번호·카드번호 같은 칸은 AI가 입력하지 않아요. 직접 입력해 주세요.';
-          this.history.push(`${step.action} → 막힘(비밀 칸). 사용자가 직접 입력해야 함`);
+          step.error = A.NOTE_TEXT[judged.note] || A.NOTE_TEXT.secret;
+          this.prevRisky = false;
+          this.history.push(tax ? `${step.action} → 막힘(제출·납부·서명·로그인은 사용자 몫). 사용자가 직접 해야 함` : `${step.action} → 막힘(비밀 칸). 사용자가 직접 입력해야 함`);
           this.status = 'asking';
-          step.question = '이 칸은 직접 입력하신 뒤 [계속]을 눌러 주세요.';
+          step.question = tax ? '이 단계(제출·납부·전자서명·인증서 로그인·동의)는 화면에서 직접 해 주세요. 하셨거나 건너뛰려면 메모를 적고 [계속]을 누르세요.' : '이 칸은 직접 입력하신 뒤 [계속]을 눌러 주세요.';
           this._emit();
           const r = await this._wait('answer');
           if (r.decision === 'stop' || this.stopped) break;
@@ -257,6 +271,7 @@ class AgentRun {
           this.status = 'running';
           if (r.decision === 'skip') {
             step.status = 'skipped';
+            this.prevRisky = false;
             this.history.push(`${step.action} → 사용자가 건너뜀` + (r.text ? ` (메모: ${r.text})` : ''));
             if (r.text) this.note = r.text;
             this._emit();
@@ -266,11 +281,22 @@ class AgentRun {
 
         step.status = 'running';
         this._emit();
+        const since = this.d.maxTabId ? this.d.maxTabId() : 0;
         const out = await this._execute(tab, action);
         if (this.stopped) break;
+        this.prevRisky = out.ok && risk === 'risky';
         if (out.ok) {
           step.status = 'ok';
           this.history.push(`${step.action} → 됨`);
+          // 누른 뒤 새 창(새 탭)이 열렸으면 그 탭으로 따라간다(세무 프로그램의 '새창으로 열기' 메뉴 등).
+          const opened = this.d.openedBy && ['click', 'enter', 'type'].includes(action.type) ? this.d.openedBy(tab.id, since) : null;
+          if (opened && opened.id !== this.tabId) {
+            await this._overlay(false);
+            this.tabId = opened.id;
+            await this._settle(opened);
+            this.history.push('새 탭이 열려 그 탭에서 이어서 함');
+            step.label += ' → 새 탭으로 따라감';
+          }
         } else {
           step.status = 'failed';
           step.error = out.error;

@@ -15,6 +15,8 @@ const { AgentRun } = require('./agent-run');
 const { VaultService } = require('./vault');
 const { makeSafeStorageCipher } = require('./vault/store');
 const { VaultUi } = require('./vault-ui');
+const TG = require('./tax-guide');
+const EG = require('./erp-guide');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
@@ -242,17 +244,23 @@ function setupIpc() {
   });
 
   // AI: 사용자가 사이드패널에서 누를 때만 탭 글을 읽는다.
+  // 셸 쪽 요청 종류: chat, summarize, explain_erp, compare + (0.6.0) reconcile(연결 점검), tax_step(홈택스 화면 단계).
+  // 서버 함수(ai-browser v2)는 앞의 네 가지만 받으므로 reconcile·tax_step은 질문을 만들어 chat으로 보낸다.
   handle('ai:ask', async (req) => {
-    const mode = ['chat', 'summarize', 'explain_erp', 'compare'].includes(req?.mode) ? req.mode : 'chat';
+    const want = ['chat', 'summarize', 'explain_erp', 'compare', 'reconcile', 'tax_step'].includes(req?.mode) ? req.mode : 'chat';
+    const userQ = String(req?.question || '').slice(0, 4000);
+    const fy = erpWatcher ? erpWatcher.fiscalYear() : null;
     const erp = tabs.erp();
     const read = (t, max) => readPageText(t.view.webContents, max, t.kind === 'erp' ? ERP_MAIN : '');
     let target = null;
-    if (mode === 'explain_erp') target = erp;
-    else if (mode === 'summarize' || mode === 'compare' || req?.includePage) target = tabs.active();
+    if (want === 'explain_erp' || want === 'reconcile') target = erp;
+    else if (want === 'summarize' || want === 'compare' || want === 'tax_step' || req?.includePage) target = tabs.active();
 
     let page = null;
     let erpPage = null;
-    if (mode === 'compare') {
+    let mode = want;
+    let question = userQ;
+    if (want === 'compare') {
       // 앞에 띄운 일반 탭 글과 ERP 탭 화면 글을 함께 보낸다. 둘 다 사용자가 이미 AI에 보내던 종류의 글이다.
       if (!target || target.kind !== 'web' || !isWebUrl(target.view.webContents.getURL())) {
         return { ok: false, message: '비교할 웹 페이지를 일반 탭에 띄운 뒤 그 탭을 보면서 눌러 주세요. ERP 탭은 따로 읽습니다.' };
@@ -263,18 +271,51 @@ function setupIpc() {
       erpPage = await read(erp, half);
       if (!page.text) return { ok: false, message: '지금 탭에서 읽을 글이 없습니다.' };
       if (!erpPage.text) return { ok: false, message: 'ERP 탭에서 읽을 글이 없습니다. 비교할 ERP 화면을 먼저 열어 주세요.' };
+      if (fy) question = (question ? question + '\n' : '') + `(ERP에서 고른 회계연도: ${fy})`;
     } else if (target && isWebUrl(target.view.webContents.getURL())) {
       page = await read(target, config.maxPageChars);
     }
-    if ((mode === 'summarize' || mode === 'explain_erp') && (!page || !page.text)) {
-      return { ok: false, message: '읽을 글이 있는 페이지가 아닙니다.' };
+    if (['summarize', 'explain_erp', 'reconcile'].includes(want) && (!page || !page.text)) {
+      return { ok: false, message: want === 'summarize' ? '읽을 글이 있는 페이지가 아닙니다.' : 'ERP 탭에서 읽을 글이 없습니다. 점검할 ERP 화면을 먼저 열어 주세요.' };
+    }
+    if (want === 'explain_erp') {
+      // 화면 종류(목록·입력·서식·계산표·대사표)에 맞게 먼저 말할 것을 붙인다.
+      question = EG.explainHint(page.text, fy) + (userQ ? `\n질문: ${userQ}` : '');
+    } else if (want === 'reconcile') {
+      mode = 'chat';
+      question = EG.reconcileQuestion(page.text, userQ, fy);
+    } else if (want === 'tax_step') {
+      const site = target ? TG.taxSiteOf(target.view.webContents.getURL()) : null;
+      if (!site || !page || !page.text) return { ok: false, message: '홈택스나 위택스 화면을 띄운 탭에서 눌러 주세요.' };
+      mode = 'chat';
+      const t = TG.get(req?.taxId) || TG.match(`${userQ} ${page.title}`) || null;
+      question = TG.stepQuestion(t, userQ);
+    } else if (mode === 'chat' && target && target.kind === 'erp' && fy) {
+      question = `${userQ}\n(ERP에서 고른 회계연도: ${fy})`;
     }
     return askAI(
       config,
-      { mode, question: String(req?.question || '').slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null },
+      { mode, question: question.slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null },
       erp ? erp.view.webContents : null,
       erpWatcher ? erpWatcher.companyId() : null,
     );
+  });
+
+  // 신고 안내(홈택스·위택스): 세목 목록, 지금 탭이 홈택스·위택스인지, 목표 글에 맞는 세목
+  handle('guide:list', () => {
+    const t = tabs.active();
+    const url = t ? t.view.webContents.getURL() : '';
+    const hit = TG.match(t ? t.view.webContents.getTitle() : '');
+    return { taxes: TG.list(), site: TG.taxSiteOf(url), suggest: hit ? hit.id : null };
+  });
+  handle('guide:get', (id) => {
+    const t = TG.get(String(id || ''));
+    return t ? { ok: true, id: t.id, name: t.name, site: t.site, markdown: TG.toMarkdown(t) } : { ok: false, message: '그 세목 안내가 없어요.' };
+  });
+  // 홈택스·위택스 첫 화면만 새 탭으로 연다(다른 주소는 받지 않음).
+  on('guide:open', (site) => {
+    const url = site === 'wetax' ? TG.WETAX_HOME : TG.HOMETAX_HOME;
+    tabs.createWebTab(url);
   });
 
   // 표 → 엑셀: 지금 탭의 표를 읽어 이 PC에 .xlsx로 저장한다. AI나 서버로 보내지 않는다.
@@ -346,6 +387,8 @@ function agentDeps() {
     isErpUrl: (u) => isErpUrl(u, config),
     isErpAppUrl: (u) => isErpAppUrl(u, config),
     textRoot: (kind) => (kind === 'erp' ? ERP_MAIN : ''),
+    maxTabId: () => tabs.nextId - 1,
+    openedBy: (id, since) => wrap(tabs.openedBy(id, since)),
     ask: ({ question, page, tabKind }) => {
       const erp = tabs.erp();
       return askAI(config, { mode: 'chat', question, page, tabKind }, erp ? erp.view.webContents : null, erpWatcher ? erpWatcher.companyId() : null);

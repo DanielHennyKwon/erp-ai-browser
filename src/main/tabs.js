@@ -32,10 +32,21 @@ class TabManager {
     return tab;
   }
 
-  createWebTab(url = 'about:blank', { activate = true } = {}) {
+  createWebTab(url = 'about:blank', { activate = true, openerId = null } = {}) {
     const tab = this._create('web', url);
+    if (openerId) tab.openerId = openerId;
     if (activate) this.activate(tab.id);
+    else this._emit();
     return tab;
+  }
+
+  // 어느 탭이 새 창(window.open)으로 연 탭 중 가장 새 것. sinceId 이후에 생긴 것만.
+  openedBy(openerId, sinceId = 0) {
+    let hit = null;
+    for (const t of this.tabs.values()) {
+      if (t.openerId === openerId && t.id > sinceId && (!hit || t.id > hit.id)) hit = t;
+    }
+    return hit;
   }
 
   _create(kind, url) {
@@ -159,9 +170,15 @@ class TabManager {
     const config = this.config;
 
     // 새 창 요청은 모두 탭으로 바꿔서 연다.
+    // 세무 프로그램처럼 메뉴가 새 창으로 열리는 곳이 많아, 지금 탭을 바꾸지 않고 옆에 새 탭으로 연다(어느 탭이 열었는지 기억).
+    // 사용자가 다른 탭을 보는 중이면(예: AI가 맡긴 탭에서 일하는 중) 그 탭을 빼앗지 않는다.
     wc.setWindowOpenHandler(({ url }) => {
       if (isWebUrl(url)) {
-        setImmediate(() => this.open(url, { fromKind: tab.kind }));
+        setImmediate(() => {
+          if (!this.tabs.has(tab.id)) return;
+          if (isErpAppUrl(url, config)) this.open(url, { fromKind: tab.kind });
+          else this.createWebTab(url, { activate: this.activeId === tab.id, openerId: tab.id });
+        });
       }
       return { action: 'deny' };
     });
