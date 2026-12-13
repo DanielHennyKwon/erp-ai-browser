@@ -248,3 +248,11 @@ body.lock-erp #lock .lock-bar { background: #7c2d12; }
 .risk.undone { background: #f1f3f7; color: #6b7180; text-decoration: line-through; }
 #agent-undo[hidden] { display: none; }
 #agent-undo { margin-left: 8px; }
+
+/* 0.6.5 세율·공제 표 */
+.asset-rates { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0 8px; }
+.asset-rates th, .asset-rates td { border-top: 1px solid var(--line, #e5e7eb); padding: 5px 6px; vertical-align: top; text-align: left; }
+.asset-rates th { width: 36%; font-weight: 600; }
+.asset-rates .basis { color: var(--muted, #6b7280); font-size: 11px; margin-top: 2px; }
+.asset-rates .lvl { display: inline-block; margin-top: 3px; }
+.asset-rates .lvl { font-size: 11px; padding: 0 6px; border-radius: 8px; font-weight: 700; background: var(--warn-bg); color: var(--warn); }
