@@ -356,6 +356,7 @@ async function showTaxGuide() {
   $('log').scrollTop = $('log').scrollHeight;
 
   show.addEventListener('click', async () => {
+    if (sel.value === 'asset') { box.remove(); showAssetTax(); return; }
     const g = await api.guideGet(sel.value);
     out.textContent = '';
     if (!g.ok) { out.textContent = g.message || '안내를 찾지 못했어요.'; return; }
@@ -371,6 +372,174 @@ async function showTaxGuide() {
   openH.addEventListener('click', () => api.guideOpen('hometax'));
   openW.addEventListener('click', () => api.guideOpen('wetax'));
 }
+// ---------- 양도·상속·증여 통합 메뉴 ----------
+// 세목 → 신고 유형을 고르면 홈택스 경로·기한·단계(체크)·첨부서류·확인할 것을 보여 준다. 이 PC 안 정리본이라 AI로 보내지 않는다.
+// 단계·첨부 체크는 이 창(이 PC)에만 기억한다. 개인 정보는 넣지 않는다.
+const ASSET_LEVEL = { 오류: 'bad', 경고: 'warn', 정보: 'info' };
+function assetChecks(key) {
+  try { return new Set(JSON.parse(localStorage.getItem(key) || '[]')); } catch (_) { return new Set(); }
+}
+function saveAssetChecks(key, set) {
+  try { localStorage.setItem(key, JSON.stringify([...set])); } catch (_) { /* 무시 */ }
+}
+async function showAssetTax(taxId, typeId) {
+  const menu = await api.assetMenu();
+  const box = el('div', 'msg guide asset md');
+  box.appendChild(el('div', 'guide-title', '양도·상속·증여 신고 도우미'));
+  const taxRow = el('div', 'asset-taxes');
+  const typeSel = document.createElement('select');
+  const body = el('div', 'asset-body');
+  let cur = { tax: taxId || menu[0].id, type: typeId || '' };
+
+  function fillTypes() {
+    const t = menu.find((x) => x.id === cur.tax) || menu[0];
+    typeSel.textContent = '';
+    for (const ty of t.types) {
+      const o = document.createElement('option');
+      o.value = ty.id;
+      o.textContent = ty.name;
+      typeSel.appendChild(o);
+    }
+    if (!t.types.some((x) => x.id === cur.type)) cur.type = t.types[0].id;
+    typeSel.value = cur.type;
+    for (const b of taxRow.children) b.classList.toggle('on', b.dataset.id === cur.tax);
+  }
+
+  for (const t of menu) {
+    const b = el('button', 'asset-tax-btn');
+    b.dataset.id = t.id;
+    b.appendChild(el('b', '', t.name));
+    b.appendChild(el('span', '', t.summary));
+    b.addEventListener('click', () => { cur = { tax: t.id, type: '' }; fillTypes(); render(); });
+    taxRow.appendChild(b);
+  }
+  const typeRow = el('div', 'guide-row');
+  typeRow.append(el('span', 'small', '신고 유형'), typeSel);
+  typeSel.addEventListener('change', () => { cur.type = typeSel.value; render(); });
+  box.append(taxRow, typeRow, body);
+  $('log').appendChild(box);
+
+  async function render() {
+    const v = await api.assetView(cur.tax, cur.type);
+    body.textContent = '';
+    if (!v) { body.textContent = '안내를 찾지 못했어요.'; return; }
+    const sec = (title) => { const h = el('h4', '', title); body.appendChild(h); return h; };
+
+    sec('홈택스 메뉴');
+    body.appendChild(el('div', 'asset-path', v.path));
+
+    sec('신고 기한');
+    body.appendChild(el('div', 'why', v.dueText));
+    const dueRow = el('div', 'guide-row');
+    const date = document.createElement('input');
+    date.type = 'date';
+    const calc = el('button', '', '기한 계산');
+    const dueOut = el('div', 'asset-due');
+    dueRow.append(el('span', 'small', v.eventLabel), date, calc);
+    body.append(dueRow, dueOut);
+    calc.addEventListener('click', async () => {
+      const r = await api.assetDue(v.tax, v.type, date.value);
+      dueOut.textContent = '';
+      if (!r.ok) { dueOut.textContent = r.message; return; }
+      const left = r.daysLeft;
+      const tag = left == null ? '' : left > 0 ? ` (D-${left})` : left === 0 ? ' (오늘까지)' : ` (${-left}일 지남, 기한후신고 대상인지 확인)`;
+      dueOut.appendChild(el('b', left != null && left < 0 ? 'late' : '', `${r.date}까지${tag}`));
+      if (r.shifted) dueOut.appendChild(el('div', 'why', `원래 기한 ${r.base}이 주말이나 공휴일이라 다음 영업일로 옮겼어요.`));
+      dueOut.appendChild(el('div', 'why', r.note));
+    });
+
+    const key = `asset:${v.tax}:${v.type}`;
+    const done = assetChecks(key);
+    sec('화면 단계');
+    const ol = el('ol', 'asset-steps');
+    v.steps.forEach((s, i) => {
+      const li = el('li', s.user ? 'user' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = done.has(`s${i}`);
+      cb.addEventListener('change', () => { cb.checked ? done.add(`s${i}`) : done.delete(`s${i}`); saveAssetChecks(key, done); });
+      const label = el('label', '');
+      label.append(cb, document.createTextNode(' ' + s.text));
+      if (s.user) label.appendChild(el('span', 'risk risky', v.userOnly));
+      li.appendChild(label);
+      ol.appendChild(li);
+    });
+    body.appendChild(ol);
+
+    sec('첨부서류');
+    const ul = el('ul', 'asset-attach');
+    v.attachments.forEach((a, i) => {
+      const li = el('li');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = done.has(`a${i}`);
+      cb.addEventListener('change', () => { cb.checked ? done.add(`a${i}`) : done.delete(`a${i}`); saveAssetChecks(key, done); });
+      const label = el('label', '');
+      label.append(cb, document.createTextNode(' ' + a));
+      li.appendChild(label);
+      ul.appendChild(li);
+    });
+    body.appendChild(ul);
+
+    sec('제출 전 확인할 것');
+    const cl = el('ul', 'asset-checks');
+    for (const c of v.checks) {
+      const li = el('li');
+      li.appendChild(el('span', `lvl ${ASSET_LEVEL[c.level] || 'info'}`, c.level));
+      li.appendChild(document.createTextNode(' ' + c.text));
+      cl.appendChild(li);
+    }
+    body.appendChild(cl);
+
+    if (v.pair) {
+      const p = el('div', 'asset-pair');
+      p.appendChild(el('div', '', v.pair.why));
+      const go = el('button', 'link', `${v.pair.taxName} · ${v.pair.typeName} 보기`);
+      go.addEventListener('click', () => { cur = { tax: v.pair.tax, type: v.pair.type }; fillTypes(); render(); });
+      p.appendChild(go);
+      body.appendChild(p);
+    }
+    if (v.help.length) {
+      sec('도움 자료');
+      const hl = el('ul');
+      for (const h of v.help) hl.appendChild(el('li', '', `${h.name}: ${h.path}`));
+      body.appendChild(hl);
+    }
+
+    const act = el('div', 'guide-row');
+    const openH = el('button', 'ghost', '홈택스 열기');
+    const agentGo = el('button', '', '✦ 홈택스에서 이 메뉴 찾아가기');
+    agentGo.title = 'AI가 홈택스에서 이 신고 화면까지 메뉴를 눌러 찾아갑니다. 로그인·제출·납부·전자서명은 하지 않고 멈춥니다.';
+    const step = el('button', '', '✦ 이 화면 몇 단계? (AI)');
+    step.title = '홈택스 탭을 보면서 누르면 지금 화면 글과 이 세목 안내를 AI에게 보내 지금 단계와 다음에 누를 곳을 묻습니다';
+    openH.addEventListener('click', () => api.guideOpen('hometax'));
+    agentGo.addEventListener('click', async () => {
+      const info = await api.guideList();
+      if (info.site !== 'hometax') {
+        api.guideOpen('hometax');
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      startAgent(await api.assetGoal(v.tax, v.type));
+    });
+    step.addEventListener('click', async () => {
+      const info = await api.guideList();
+      if (info.site !== 'hometax' && info.site !== 'wetax') { toast('홈택스 탭을 띄운 뒤 그 탭을 보면서 눌러 주세요.'); return; }
+      const q = $('question').value.trim();
+      $('question').value = '';
+      ask({ mode: 'tax_step', taxId: v.tax, question: `${v.typeName}. ${q}` }, `${v.taxName} ${v.typeName} · 이 화면 몇 단계?` + (q ? ` ${q}` : ''));
+    });
+    act.append(openH, agentGo, step);
+    body.appendChild(act);
+    body.appendChild(el('div', 'why', `근거: ${v.basis}. 화면이 바뀌었으면 홈택스 화면을 우선하세요. 신고서 제출·납부·전자서명은 직접 해 주세요.`));
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+
+  fillTypes();
+  await render();
+  box.scrollIntoView({ block: 'start' });
+}
+$('asset-tax').addEventListener('click', () => showAssetTax().catch((err) => addMsg('note', `오류: ${err.message || err}`)));
+
 $('tax-guide').addEventListener('click', () => showTaxGuide().catch((err) => addMsg('note', `오류: ${err.message || err}`)));
 
 $('excel').addEventListener('click', async () => {

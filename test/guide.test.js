@@ -20,7 +20,10 @@ test('세목 찾기와 안내 글', () => {
   assert.equal(TG.match('부가세 2기 확정').id, 'vat');
   assert.equal(TG.match('법인지방소득세 안분').id, 'jibang');
   assert.equal(TG.match('점심 메뉴'), null);
-  for (const t of TG.list()) {
+  const items = TG.list();
+  assert.equal(items[0].id, 'asset', '양도·상속·증여 통합 메뉴가 맨 앞');
+  assert.ok(!items.some((t) => ['yangdo', 'sangsok', 'jeungyeo'].includes(t.id)), '세 세목은 통합 메뉴로 묶임');
+  for (const t of items.filter((x) => !x.integrated)) {
     const md = TG.toMarkdown(TG.get(t.id));
     assert.match(md, /메뉴 경로/, t.id);
     assert.match(md, /직접/, `${t.id}: 사용자 몫 안내`);

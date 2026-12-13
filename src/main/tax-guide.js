@@ -42,6 +42,7 @@ const COMMON_NOTES = [
 const TAXES = [
   {
     id: 'yangdo',
+    group: 'asset', // 양도·상속·증여 통합 메뉴(asset-tax.js)로 묶어 보여 줌
     name: '양도소득세',
     keys: /양도(소득)?세?|부동산\s*팔|주식\s*양도|예정신고|분양권|입주권/,
     site: 'hometax',
@@ -75,6 +76,7 @@ const TAXES = [
   },
   {
     id: 'sangsok',
+    group: 'asset', // 양도·상속·증여 통합 메뉴(asset-tax.js)로 묶어 보여 줌
     name: '상속세',
     keys: /상속(세)?|사망|피상속인|안심상속/,
     site: 'hometax',
@@ -97,6 +99,7 @@ const TAXES = [
   },
   {
     id: 'jeungyeo',
+    group: 'asset', // 양도·상속·증여 통합 메뉴(asset-tax.js)로 묶어 보여 줌
     name: '증여세',
     keys: /증여(세)?|창업자금|세대생략|수증/,
     site: 'hometax',
@@ -244,8 +247,10 @@ const TAXES = [
   },
 ];
 
+// 신고 안내 목록. 양도·상속·증여는 하나의 통합 메뉴('asset')로 묶어 맨 앞에 둔다.
+const ASSET_ITEM = { id: 'asset', name: '양도·상속·증여 (통합 메뉴)', site: 'hometax', integrated: true };
 function list() {
-  return TAXES.map((t) => ({ id: t.id, name: t.name, site: t.site }));
+  return [ASSET_ITEM, ...TAXES.filter((t) => t.group !== 'asset').map((t) => ({ id: t.id, name: t.name, site: t.site }))];
 }
 
 function get(id) {
