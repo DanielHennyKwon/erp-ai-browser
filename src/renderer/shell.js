@@ -219,7 +219,8 @@ $('asset-tax').hidden = true;
 api.onInit((info) => {
   aiConnected = !!info.aiConnected;
   document.body.classList.toggle('no-sidebar', !info.sidebarOpen);
-  $('ai-status').textContent = aiConnected ? '회사 AI(Claude) · ERP 서버 경유' : 'AI 서버 연결 전';
+  $('ai-status').textContent = aiConnected ? 'Claude' : 'AI 연결 전';
+  $('ai-status').title = aiConnected ? '회사 AI(Claude) · ERP 서버 경유' : 'AI 서버 연결 전';
   api.chatgptState().then(renderChatGpt).catch(() => {});
   if (!aiConnected) {
     addMsg('note', 'AI 서버 함수가 아직 연결되지 않았습니다. 버튼을 누르면 어떤 글을 보낼지까지만 확인합니다.');
@@ -266,7 +267,10 @@ function renderChatGpt(st) {
   $('cg-cancel').hidden = !st.connecting;
   $('cg-who').textContent = st.connected ? `ChatGPT 연결됨${st.email ? `: ${st.email}` : ''}` : '';
   if (st.needsLogin && !st.connecting) $('cg-msg').textContent = 'ChatGPT 연결이 끝났어요. 다시 연결해 주세요.';
-  if (aiConnected || using) $('ai-status').textContent = using ? '내 ChatGPT 구독 · 이 PC에서 OpenAI로 바로' : '회사 AI(Claude) · ERP 서버 경유';
+  if (aiConnected || using) {
+    $('ai-status').textContent = using ? 'ChatGPT' : 'Claude';
+    $('ai-status').title = using ? '내 ChatGPT 구독 · 이 PC에서 OpenAI로 바로' : '회사 AI(Claude) · ERP 서버 경유';
+  }
   if (st.connected && (!prev || !prev.connected || prev.email !== st.email)) fillModels(st.model);
   if (using && !st.welcomed && !document.querySelector('.msg.cg-welcome')) {
     const el = addMsg('note cg-welcome', '이제 AI 옆 창의 질문은 ChatGPT 구독 사용량에서 나가요. ERP AI 사용량에는 잡히지 않아요. 이 앱이 쓸 수 있는 양은 ChatGPT 설정 > 사용량에서 정할 수 있어요.');
@@ -439,22 +443,20 @@ function showAnswer(el, answer, handoff) {
 function showSaved(res) {
   if (!res || res.canceled) return;
   if (!res.ok) { addMsg('note', res.message || '저장하지 못했습니다.'); return; }
-  const el = addMsg('ok', `${res.message}\n${res.name}`);
-  const open = document.createElement('button');
-  open.textContent = '폴더 열기';
-  open.style.marginLeft = '6px';
-  open.addEventListener('click', () => api.showFile(res.path));
-  el.appendChild(open);
+  fileCard({ name: res.name, path: res.path, text: res.message });
+  persist({ role: 'file', name: res.name, path: res.path, text: res.message || '' });
 }
 
 async function ask(req, label) {
   addMsg('user', label);
+  persist({ role: 'user', text: label });
   const pending = addMsg('ai', '…');
   setBusy(true);
   try {
     const res = await api.ask(req);
     if (res.ok) {
       showAnswer(pending, res.answer, req.mode === 'chat' ? req.question : '');
+      persist({ role: 'ai', text: res.answer || '' });
     } else if (res.notConnected) {
       pending.className = 'msg note';
       const s = res.sent || {};
@@ -478,6 +480,7 @@ async function ask(req, label) {
     pending.textContent = `오류: ${err.message || err}`;
   } finally {
     setBusy(false);
+    if (pending.className === 'msg note' && pending.textContent) persist({ role: 'note', text: pending.textContent.slice(0, 2000) });
   }
 }
 
@@ -750,8 +753,6 @@ $('ask-form').addEventListener('submit', (e) => {
   $('question').value = '';
   if (isActionRequest(q)) {
     // 화면을 움직이라는 요청은 거절하지 않고 맡기기로 넘긴다(안전장치는 맡기기와 같음).
-    addMsg('user', q);
-    addMsg('ok', '화면을 직접 움직이는 일이라 [맡기기]로 넘겨 AI가 실제로 할게요. 누르기 전에 어디를 누를지 보여 드리고 여쭤봐요.');
     startAgent(q);
     return;
   }
@@ -766,6 +767,9 @@ $('question').addEventListener('keydown', (e) => {
 
 // ---------- 물어보기 / 맡기기 전환 ----------
 function showPane(which) {
+  if (which === 'agent') which = 'ask'; // 0.9.0: 맡기기는 작업 화면 안에서 함께 보임
+  $('pane-tasks').hidden = which !== 'tasks';
+  if (which === 'tasks') renderTaskList();
   $('seg-ask').classList.toggle('on', which === 'ask');
   $('seg-agent').classList.toggle('on', which === 'agent');
   $('seg-routines').classList.toggle('on', which === 'routines');
@@ -775,7 +779,6 @@ function showPane(which) {
   $('pane-guard').hidden = which !== 'guard';
   if (which === 'routines') api.routinesGet().then(renderRoutines).catch(() => {});
   if (which === 'ask') $('question').focus();
-  else if (which === 'agent') $('agent-goal-input').focus();
 }
 $('seg-ask').addEventListener('click', () => showPane('ask'));
 $('seg-agent').addEventListener('click', () => showPane('agent'));
@@ -894,8 +897,9 @@ function renderAgent(st) {
 
 api.onAgent((st) => {
   renderAgent(st);
+  agentToTask(st);
   if (st.status === 'waiting' || st.status === 'asking') {
-    if ($('pane-agent').hidden) showPane('agent');
+    if ($('pane-ask').hidden) showPane('ask');
     toast(st.status === 'waiting' ? 'AI가 다음 단계를 실행해도 될지 기다려요' : 'AI가 여쭤볼 것이 있어요');
   }
 });
@@ -906,7 +910,7 @@ async function startAgent(goal) {
   showPane('agent');
   if (agentActive(agentState)) {
     toast('이미 맡긴 일이 있어요. 끝나거나 멈춘 뒤 새로 맡겨 주세요.');
-    $('agent-goal-input').value = goal;
+    $('question').value = goal;
     return false;
   }
   $('agent-start').disabled = true;
@@ -914,9 +918,11 @@ async function startAgent(goal) {
     const res = await api.agentStart({ goal, autoSafe: $('agent-auto').checked });
     if (!res.ok) {
       toast(res.message || '시작하지 못했습니다.');
-      $('agent-goal-input').value = goal;
+      $('question').value = goal;
       return false;
     }
+    addMsg('user', goal);
+    persist({ role: 'user', text: goal });
     $('agent-goal-input').value = '';
     return true;
   } finally {
@@ -1499,3 +1505,384 @@ api.onRoutineAnswer((a) => {
   else m.textContent = a.text;
 });
 api.routinesGet().then(renderRoutines).catch(() => {});
+
+// ---------- AI 도우미 작업(0.9.0, "Aside처럼") ----------
+// 한 작업 = 한 주제의 대화. 질문·답·AI가 직접 한 일·만든 파일이 차례로 쌓이고 ERP 사용자별로 이 PC에만 암호화해 저장된다.
+// 위: 작업 제목 ▾(지난 작업: 오늘·어제·지난 7일…), ✎ 새 작업, ◨ 창 접기. 아래: 지금 탭 카드, 입력칸, ＋ 빠른 작업, 권한(먼저 묻기/모두 허용하기).
+let curTask = null; // { id, title }
+let persistChain = Promise.resolve();
+let agentSavedRun = '';
+const PERM_KEY = 'erpai-perm';
+
+$('agent-slot').appendChild($('agent-run')); // 맡기기 진행 카드는 작업 대화 아래에
+
+function setTaskTitle(t) {
+  $('task-title').textContent = t || '새 작업';
+}
+
+// 작업에 한 줄 남기기(순서대로). ERP에 로그인하지 않았으면 이 창에만 남는다.
+function persist(msg) {
+  persistChain = persistChain
+    .then(async () => {
+      if (!curTask) {
+        const r = await api.tasksNew();
+        if (!r || !r.ok) return;
+        curTask = { id: r.data.id, title: r.data.title };
+      }
+      const r = await api.tasksAppend(curTask.id, msg);
+      if (r && r.ok) {
+        curTask.title = r.data.title;
+        setTaskTitle(r.data.title);
+      }
+    })
+    .catch(() => {});
+  return persistChain;
+}
+
+function fileCard(f) {
+  const box = el('div', 'msg filecard');
+  box.appendChild(el('div', 'fc-cap', '생성한 파일'));
+  const row = el('div', 'fc-row');
+  row.appendChild(el('span', 'fc-icon', '📄'));
+  row.appendChild(el('span', 'fc-name', f.name || '(파일)'));
+  if (f.path) {
+    const open = el('button', 'link', '폴더 열기');
+    open.addEventListener('click', () => api.showFile(f.path));
+    row.appendChild(open);
+  }
+  box.appendChild(row);
+  $('log').appendChild(box);
+  $('log').scrollTop = $('log').scrollHeight;
+  return box;
+}
+
+const AGENT_DONE = { done: '끝냈어요', stopped: '멈췄어요', failed: '끝내지 못했어요' };
+function agentCard(m, live) {
+  const box = el('div', `msg agentcard ${m.status || ''}`);
+  const head = el('div', 'ac-head');
+  head.appendChild(el('span', 'ac-badge', `✦ AI가 직접 · ${AGENT_DONE[m.status] || m.status || ''}`));
+  box.appendChild(head);
+  if (m.steps && m.steps.length) {
+    const det = document.createElement('details');
+    det.appendChild(el('summary', '', `한 일 ${m.steps.length}단계`));
+    const ol = el('ol', 'ac-steps');
+    for (const s of m.steps) ol.appendChild(el('li', '', s));
+    det.appendChild(ol);
+    box.appendChild(det);
+  }
+  if (m.text) {
+    const body = el('div', 'md');
+    renderMarkdown(body, m.text);
+    box.appendChild(body);
+  }
+  if (live && live.undo && live.undo.length) {
+    const ub = el('button', 'link', `↶ 되돌리기 (${live.undo.length})`);
+    ub.title = 'AI가 한 단계를 하나씩 되돌립니다(최근 10번까지)';
+    ub.addEventListener('click', () => api.agentUndo());
+    box.appendChild(ub);
+  }
+  $('log').appendChild(box);
+  $('log').scrollTop = $('log').scrollHeight;
+  return box;
+}
+
+// 맡기기가 끝나면 작업 대화에 결과 카드로 남기고, 진행 카드는 내린다
+function agentToTask(st) {
+  const active = agentActive(st);
+  $('task-stop').hidden = !active;
+  $('send').hidden = active;
+  if (!st || active || !st.runId) return;
+  if (agentSavedRun === st.runId) {
+    $('agent-run').hidden = true;
+    return;
+  }
+  agentSavedRun = st.runId;
+  const steps = (st.steps || []).filter((s) => s.label || s.action).map((s) => `${s.label || s.action}${s.status === 'failed' || s.status === 'blocked' ? ' (안 됨)' : s.status === 'skipped' ? ' (건너뜀)' : ''}`);
+  const m = { role: 'agent', goal: st.goal, status: st.status, steps, text: st.result || '' };
+  agentCard(m, st);
+  persist(m);
+  $('agent-run').hidden = true;
+}
+$('task-stop').addEventListener('click', () => api.agentStop());
+
+function clearLog() {
+  $('log').textContent = '';
+}
+
+function renderTaskMsgs(msgs) {
+  clearLog();
+  for (const m of msgs) {
+    if (m.role === 'user') addMsg('user', m.text);
+    else if (m.role === 'ai') showAnswer(addMsg('ai', ''), m.text);
+    else if (m.role === 'note') addMsg('note', m.text);
+    else if (m.role === 'agent') agentCard(m);
+    else if (m.role === 'file') fileCard(m);
+  }
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+function newTask() {
+  if (agentActive(agentState)) return toast('AI가 일하는 중이에요. 끝나거나 멈춘 뒤 새 작업을 시작해 주세요.');
+  curTask = null;
+  clearLog();
+  $('agent-run').hidden = true;
+  setTaskTitle('새 작업');
+  hideMenus();
+  showPane('ask');
+}
+
+async function openTask(id) {
+  if (agentActive(agentState)) return toast('AI가 일하는 중이에요. 끝나거나 멈춘 뒤 다른 작업을 열어 주세요.');
+  const r = await api.tasksGet(id);
+  if (!r || !r.ok) return toast((r && r.message) || '작업을 열지 못했어요');
+  curTask = { id: r.data.id, title: r.data.title };
+  setTaskTitle(r.data.title);
+  $('agent-run').hidden = true;
+  renderTaskMsgs(r.data.msgs);
+  hideMenus();
+  showPane('ask');
+}
+
+$('task-new').addEventListener('click', newTask);
+$('tasks-new2').addEventListener('click', newTask);
+$('task-collapse').addEventListener('click', () => api.toggleSidebar());
+$('tasks-back').addEventListener('click', () => showPane('ask'));
+$('rt-back').addEventListener('click', () => showPane('ask'));
+api.onTasksUser(() => {
+  // 다른 사람이 로그인했거나 로그아웃: 앞 사람 대화가 보이지 않게 새 작업으로
+  curTask = null;
+  clearLog();
+  setTaskTitle('새 작업');
+});
+
+// ---------- 작업 제목 ▾: 지난 작업 ----------
+function hideMenus() {
+  for (const id of ['task-menu', 'plus-menu', 'perm-menu']) $(id).hidden = true;
+}
+document.addEventListener('mousedown', (e) => {
+  for (const [menu, btn] of [['task-menu', 'task-title-btn'], ['plus-menu', 'plus-btn'], ['perm-menu', 'perm-btn']]) {
+    if (!$(menu).hidden && !$(menu).contains(e.target) && !$(btn).contains(e.target)) $(menu).hidden = true;
+  }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenus(); });
+
+function menuItem(label, fn, cls) {
+  const b = el('button', `mi${cls ? ' ' + cls : ''}`, label);
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    fn();
+  });
+  return b;
+}
+
+$('task-title-btn').addEventListener('click', async () => {
+  const m = $('task-menu');
+  if (!m.hidden) return (m.hidden = true);
+  hideMenus();
+  m.textContent = '';
+  m.appendChild(menuItem('✎ 새 작업', newTask));
+  const r = await api.tasksList();
+  if (!r || !r.ok) {
+    m.appendChild(el('div', 'mi-note', (r && r.message) || '작업을 불러오지 못했어요'));
+  } else {
+    const { tasks, projects } = r.data;
+    if (projects.length) {
+      m.appendChild(el('div', 'mi-group', '프로젝트'));
+      for (const p of projects) m.appendChild(menuItem(`📁 ${p.name}  ${p.count ? '· ' + p.count : ''}`, () => { taskFilter = p.id; showPane('tasks'); hideMenus(); }));
+    }
+    let g = '';
+    let n = 0;
+    for (const t of tasks) {
+      if (n >= 30) break;
+      if (t.group !== g) {
+        g = t.group;
+        m.appendChild(el('div', 'mi-group', g));
+      }
+      m.appendChild(menuItem(t.title, () => openTask(t.id), curTask && curTask.id === t.id ? 'on' : ''));
+      n++;
+    }
+    if (!tasks.length) m.appendChild(el('div', 'mi-note', '아직 작업이 없어요. 물어보면 작업이 생겨요.'));
+  }
+  m.appendChild(el('div', 'mi-sep'));
+  m.appendChild(menuItem('모두 보기', () => { taskFilter = ''; showPane('tasks'); hideMenus(); }));
+  m.appendChild(menuItem('📋 지시함 (마디·세트·루틴)', () => { showPane('routines'); hideMenus(); }));
+  m.hidden = false;
+});
+
+// ---------- 모든 작업 화면: 프로젝트, 작업, 이름 바꾸기·옮기기·지우기 ----------
+let taskFilter = '';
+async function renderTaskList() {
+  const body = $('tasks-body');
+  body.textContent = '';
+  const r = await api.tasksList();
+  if (!r || !r.ok) return body.appendChild(el('p', 'rt-off', (r && r.message) || '작업을 불러오지 못했어요'));
+  const { tasks, projects } = r.data;
+  // 프로젝트 줄
+  const prow = el('div', 'proj-row');
+  const chip = (id, label) => {
+    const b = el('button', `chip${taskFilter === id ? ' on' : ''}`, label);
+    b.addEventListener('click', () => { taskFilter = id; renderTaskList(); });
+    return b;
+  };
+  prow.appendChild(chip('', `전체 ${tasks.length}`));
+  for (const p of projects) prow.appendChild(chip(p.id, `📁 ${p.name} ${p.count}`));
+  const addP = el('button', 'chip', '＋ 프로젝트');
+  addP.addEventListener('click', () => {
+    const inp = document.createElement('input');
+    inp.placeholder = '프로젝트 이름 (Enter)';
+    inp.className = 'proj-input';
+    inp.addEventListener('keydown', async (e) => {
+      if (e.key === 'Enter') {
+        const x = await api.tasksProjectAdd(inp.value);
+        if (!x.ok) return toast(x.message);
+        taskFilter = x.data.id;
+        renderTaskList();
+      } else if (e.key === 'Escape') renderTaskList();
+    });
+    addP.replaceWith(inp);
+    inp.focus();
+  });
+  prow.appendChild(addP);
+  body.appendChild(prow);
+  const proj = projects.find((p) => p.id === taskFilter);
+  if (proj) {
+    const pa = el('div', 'rt-acts');
+    pa.appendChild(rtBtn('이 프로젝트에 새 작업', 'link', async () => {
+      const x = await api.tasksNew(proj.id);
+      if (x.ok) { curTask = { id: x.data.id, title: '' }; clearLog(); setTaskTitle('새 작업'); showPane('ask'); }
+    }));
+    pa.appendChild(rtBtn('프로젝트 지우기', 'link danger', async () => {
+      if (!confirm(`'${proj.name}' 프로젝트를 지울까요? 작업은 지우지 않고 묶음만 풀어요.`)) return;
+      await api.tasksProjectDel(proj.id);
+      taskFilter = '';
+      renderTaskList();
+    }));
+    body.appendChild(pa);
+  }
+  const q = el('input', 'proj-input');
+  q.placeholder = '작업 찾기';
+  body.appendChild(q);
+  const list = el('div', 'task-list');
+  body.appendChild(list);
+  const draw = () => {
+    list.textContent = '';
+    const kw = q.value.trim();
+    const xs = tasks.filter((t) => (!taskFilter || t.project === taskFilter) && (!kw || t.title.includes(kw)));
+    if (!xs.length) list.appendChild(el('div', 'rt-empty', '작업이 없어요.'));
+    let g = '';
+    for (const t of xs) {
+      if (t.group !== g) {
+        g = t.group;
+        list.appendChild(el('div', 'mi-group', g));
+      }
+      const row = el('div', `task-row${curTask && curTask.id === t.id ? ' on' : ''}`);
+      const name = el('button', 'task-name', t.title);
+      name.addEventListener('click', () => openTask(t.id));
+      row.appendChild(name);
+      const sel = document.createElement('select');
+      sel.className = 'task-proj';
+      sel.title = '프로젝트로 옮기기';
+      sel.appendChild(new Option('프로젝트 없음', ''));
+      for (const p of projects) sel.appendChild(new Option(p.name, p.id));
+      sel.value = t.project || '';
+      sel.addEventListener('change', async () => { await api.tasksSetProject(t.id, sel.value); renderTaskList(); });
+      row.appendChild(sel);
+      const ren = el('button', 'link', '이름');
+      ren.addEventListener('click', () => {
+        const inp = document.createElement('input');
+        inp.value = t.title;
+        inp.className = 'proj-input';
+        inp.addEventListener('keydown', async (e) => {
+          if (e.key === 'Enter') {
+            await api.tasksRename(t.id, inp.value);
+            if (curTask && curTask.id === t.id) setTaskTitle(inp.value);
+            renderTaskList();
+          } else if (e.key === 'Escape') renderTaskList();
+        });
+        name.replaceWith(inp);
+        inp.focus();
+        inp.select();
+      });
+      row.appendChild(ren);
+      const del = el('button', 'link danger', '지우기');
+      del.addEventListener('click', async () => {
+        if (!confirm(`'${t.title}' 작업을 지울까요? 대화 기록이 지워져요.`)) return;
+        await api.tasksRemove(t.id);
+        if (curTask && curTask.id === t.id) newTask();
+        renderTaskList();
+      });
+      row.appendChild(del);
+      list.appendChild(row);
+    }
+  };
+  q.addEventListener('input', draw);
+  draw();
+}
+
+// ---------- ＋ 빠른 작업 ----------
+$('plus-btn').addEventListener('click', () => {
+  const m = $('plus-menu');
+  if (!m.hidden) return (m.hidden = true);
+  hideMenus();
+  m.textContent = '';
+  const click = (id) => () => { hideMenus(); $(id).click(); };
+  m.appendChild(menuItem('이 페이지 요약', click('summarize')));
+  m.appendChild(menuItem('ERP 화면 설명', click('explain')));
+  m.appendChild(menuItem('웹 ↔ ERP 비교 (입력칸에 볼 것을 적으면 그 기준)', click('compare')));
+  m.appendChild(menuItem('연결 점검 (ERP 화면)', click('reconcile')));
+  m.appendChild(menuItem('표 → 엑셀 (AI로 보내지 않음)', click('excel')));
+  m.appendChild(el('div', 'mi-sep'));
+  m.appendChild(menuItem('신고 안내 (홈택스·위택스)', click('tax-guide')));
+  m.appendChild(menuItem('양도·상속·증여', click('asset-tax')));
+  m.appendChild(el('div', 'mi-sep'));
+  m.appendChild(menuItem('📋 지시함 (마디·세트·루틴)', () => { hideMenus(); showPane('routines'); }));
+  m.appendChild(menuItem('🗂 모든 작업', () => { hideMenus(); taskFilter = ''; showPane('tasks'); }));
+  m.hidden = false;
+});
+
+// ---------- 권한: 먼저 묻기 / 모두 허용하기 ----------
+// 모두 허용하기 = 되돌릴 수 있는 단계(입력·고르기·평범한 누르기·이동)는 묻지 않고 실행, 최근 10번 되돌리기.
+// 어느 쪽이든 저장·삭제·제출·결제·발송·서명·덮어쓰기는 꼭 여쭤보고, 비밀번호·카드 칸과 홈택스 제출·납부·서명은 하지 않는다.
+function setPerm(auto) {
+  $('agent-auto').checked = !!auto;
+  $('perm-label').textContent = auto ? '모두 허용하기' : '먼저 묻기';
+  try { localStorage.setItem(PERM_KEY, auto ? 'auto' : 'ask'); } catch (_) { /* 무시 */ }
+  if (agentActive(agentState)) api.agentAuto(!!auto);
+}
+$('perm-btn').addEventListener('click', () => {
+  const m = $('perm-menu');
+  if (!m.hidden) return (m.hidden = true);
+  hideMenus();
+  m.textContent = '';
+  const auto = $('agent-auto').checked;
+  m.appendChild(menuItem(`먼저 묻기${auto ? '' : '  ✓'}`, () => { setPerm(false); hideMenus(); }));
+  m.appendChild(el('div', 'mi-note', 'AI가 누르거나 입력하기 전에 한 단계씩 여쭤봐요.'));
+  m.appendChild(menuItem(`모두 허용하기${auto ? '  ✓' : ''}`, () => { setPerm(true); hideMenus(); }));
+  m.appendChild(el('div', 'mi-note', '되돌릴 수 있는 단계는 묻지 않고 해요. 저장·삭제·제출·결제·발송·서명은 그래도 꼭 여쭤봐요.'));
+  m.hidden = false;
+});
+{
+  let saved = null;
+  try { saved = localStorage.getItem(PERM_KEY); } catch (_) { /* 무시 */ }
+  setPerm(saved ? saved === 'auto' : $('agent-auto').checked);
+}
+
+// ---------- 지금 탭 카드(‘지금 탭 내용 함께 보내기’ 대신) ----------
+function renderTabCard() {
+  const t = activeTab();
+  const ok = t && t.url && t.url !== 'about:blank';
+  const inc = $('include-page').checked;
+  $('tab-card').hidden = !ok || !inc;
+  $('tc-add').hidden = !ok || inc;
+  if (!ok) return;
+  let host = '';
+  try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch (_) { host = ''; }
+  $('tc-title').textContent = t.kind === 'erp' ? 'ERP 화면' : t.title || host;
+  $('tc-host').textContent = t.kind === 'erp' ? 'ERP 전용 탭' : host;
+  $('tc-icon').textContent = t.kind === 'erp' ? 'E' : (host[0] || '?').toUpperCase();
+  $('tc-icon').className = `tc-icon${t.kind === 'erp' ? ' erp' : ''}`;
+}
+$('tc-x').addEventListener('click', () => { $('include-page').checked = false; renderTabCard(); });
+$('tc-add').addEventListener('click', () => { $('include-page').checked = true; renderTabCard(); });
+api.onTabs(() => renderTabCard());
+renderTabCard();

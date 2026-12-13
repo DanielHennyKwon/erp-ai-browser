@@ -15,6 +15,7 @@ const { AgentRun } = require('./agent-run');
 const { VaultService } = require('./vault');
 const { makeSafeStorageCipher, ProfileStore, profileKey } = require('./vault/store');
 const { RoutineBook } = require('./routines');
+const { TaskBook } = require('./tasks');
 const { VaultUi } = require('./vault-ui');
 const TG = require('./tax-guide');
 const RT = require('./tax-rates');
@@ -47,7 +48,9 @@ let chatgpt = null; // 내 ChatGPT 구독 연결(0.7.0, ERP 사용자별, 이 PC
 let routineCipher = null; // 업무 지시함(0.8.0): ERP 사용자별, 이 PC에만 암호화
 let routineBook = null;
 let routineUid = null;
-let routineRunning = null; // 지금 도는 세트 {id, name, reason, step, total}
+let routineRunning = null;
+let taskBook = null; // AI 도우미 작업(0.9.0): ERP 사용자별, 이 PC에만 암호화
+let taskUid = null; // 지금 도는 세트 {id, name, reason, step, total}
 const CHATGPT_PARTITION = 'persist:chatgpt-login';
 
 // 화면 배치 기억(이 PC): 시작할 때 구글·네이버 탭을 열지
@@ -212,6 +215,7 @@ function startErpWatcher(erpTab) {
       if (info.note) sendToShell('toast', info.note);
       if (chatgpt) { const before = chatgpt.uid; chatgpt.setUser(erpWatcher ? erpWatcher.confirmedUserId() : null); if (before !== chatgpt.uid) sendChatGpt(); }
       { const before = routineUid; routines(); if (before !== routineUid) sendRoutines(); }
+      { const before = taskUid; tasksBook(); if (before !== taskUid) sendToShell('tasks-user', { ok: !!taskBook }); }
       refreshQuota(); // 회사별 ERP AI 남은 사용량(0.6.6). 로그인·회사가 바뀌면 다시 묻는다.
       // 서버가 로그인을 확인해 준 사람의 보관함만 연다. 로그아웃·다른 사람이면 닫는다.
       if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
@@ -718,6 +722,18 @@ function setupIpc() {
     if (agent && tabs.tabs.has(agent.tabId)) tabs.activate(agent.tabId);
   });
 
+  // AI 도우미 작업(0.9.0)
+  handle('tasks:list', () => taskCall((b) => b.list()));
+  handle('tasks:get', (id) => taskCall((b) => b.get(String(id || ''))));
+  handle('tasks:new', (req) => taskCall((b) => b.create({ project: String(req?.project || '') })));
+  handle('tasks:append', (req) => taskCall((b) => b.append(String(req?.id || ''), req?.msg && typeof req.msg === 'object' ? req.msg : {})));
+  handle('tasks:rename', (req) => taskCall((b) => b.rename(String(req?.id || ''), String(req?.title || ''))));
+  handle('tasks:remove', (id) => taskCall((b) => b.remove(String(id || ''))));
+  handle('tasks:set-project', (req) => taskCall((b) => b.setProject(String(req?.id || ''), String(req?.project || ''))));
+  handle('tasks:project-add', (name) => taskCall((b) => b.addProject(String(name || ''))));
+  handle('tasks:project-rename', (req) => taskCall((b) => b.renameProject(String(req?.id || ''), String(req?.name || ''))));
+  handle('tasks:project-del', (id) => taskCall((b) => b.removeProject(String(id || ''))));
+
   // 업무 지시함·루틴(0.8.0)
   handle('routines:get', () => routinesState());
   handle('routines:history-del', (id) => routineCall((b) => b.removeHistory(String(id || ''))));
@@ -758,6 +774,31 @@ function routines() {
   }
   return routineBook;
 }
+// ---------- AI 도우미 작업(0.9.0) ----------
+function tasksBook() {
+  const uid = erpWatcher ? erpWatcher.confirmedUserId() : null;
+  if (!uid || !routineCipher || !routineCipher.available()) {
+    taskBook = null;
+    taskUid = null;
+    return null;
+  }
+  if (taskUid !== uid) {
+    const store = new ProfileStore({ baseDir: app.getPath('userData'), key: profileKey(config.erpSupabaseUrl || config.erpUrl, uid), cipher: routineCipher });
+    taskBook = new TaskBook({ load: () => store.read('tasks', () => null), save: (d) => store.write('tasks', d) });
+    taskUid = uid;
+  }
+  return taskBook;
+}
+function taskCall(fn) {
+  const b = tasksBook();
+  if (!b) return { ok: false, message: 'ERP에 로그인하면 작업이 저장돼요. 지금 대화는 이 창에만 남아요.' };
+  try {
+    return { ok: true, data: fn(b) };
+  } catch (err) {
+    return { ok: false, message: err.message || String(err) };
+  }
+}
+
 function routinesState() {
   const b = routines();
   if (!b) {
