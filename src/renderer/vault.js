@@ -5,8 +5,6 @@ const main = document.getElementById('main');
 
 let section = new URLSearchParams(location.search).get('section') || 'bookmarks';
 let editing = null; // 고치는 중인 항목 id
-let testCode = null; // 시험용 인증번호(화면 표시용)
-let phoneSent = false;
 let lockTimer = null;
 
 // ---------- 작은 도구 ----------
@@ -57,7 +55,7 @@ async function act(btn, fn) {
 }
 
 function setNav() {
-  for (const b of document.querySelectorAll('.nav-btn')) b.classList.toggle('on', b.dataset.sec === section || (section === 'unlock-fill' && b.dataset.sec === 'passwords'));
+  for (const b of document.querySelectorAll('.nav-btn')) b.classList.toggle('on', b.dataset.sec === section || ((section === 'unlock-fill' || section === 'add-login') && b.dataset.sec === 'passwords'));
 }
 for (const b of document.querySelectorAll('.nav-btn')) b.addEventListener('click', () => go(b.dataset.sec));
 function go(s) {
@@ -181,6 +179,7 @@ async function renderPasswords(lock) {
     if (s && s.ok && !s.data.unlocked) render();
   }, 20000);
   const reload = () => render();
+  const pinMode = lock.mode === 'pin';
   const bar = h(
     'div',
     { class: 'bar' },
@@ -188,7 +187,7 @@ async function renderPasswords(lock) {
     h('button', { onclick: async (e) => { const r = await act(e.currentTarget, () => call(api.pwImport())); if (r && !r.canceled) toast(`${r.file}: 새로 ${r.added}개, 바꾼 것 ${r.updated}개, 같은 것 ${r.same}개` + (r.skipped ? `, 건너뜀 ${r.skipped}개` : '')); reload(); } }, 'CSV 가져오기'),
     h('button', { onclick: async (e) => { const r = await act(e.currentTarget, () => call(api.pwExport())); if (r && r.saved) toast(`${r.saved}로 저장했어요. 옮긴 뒤에는 파일을 지워 주세요`); } }, 'CSV 내보내기'),
     h('span', { class: 'sp' }),
-    h('button', { onclick: async (e) => { await act(e.currentTarget, () => call(api.lockNow())); render(); } }, '🔒 지금 잠그기'),
+    pinMode ? h('button', { onclick: async (e) => { await act(e.currentTarget, () => call(api.lockNow())); render(); } }, '🔒 지금 잠그기') : h('button', { onclick: () => go('settings') }, '⚙ 보관함 비밀번호'),
   );
   const rows = data.entries.map((e) => pwRow(e));
   const table = h(
@@ -202,13 +201,14 @@ async function renderPasswords(lock) {
     : null;
   put(
     h('h2', {}, '🔒 비밀번호 보관함'),
-    h('p', { class: 'sub' }, `저장한 로그인 ${data.entries.length}개. 5분 동안 아무것도 안 하면 다시 잠겨요.`),
-    section === 'unlock-fill' ? h('div', { class: 'okbox' }, '본인 확인을 마쳤어요. 탭으로 돌아가 [채우기]를 누르세요.') : null,
+    h('p', { class: 'sub' }, `저장한 로그인 ${data.entries.length}개. ` + (pinMode ? '보관함 비밀번호로 열었어요. 5분 동안 아무것도 안 하면 다시 잠겨요.' : 'ERP 로그인으로 확인된 내 보관함이에요. 원하면 [잠금 설정]에서 보관함 비밀번호를 정할 수 있어요.')),
+    section === 'unlock-fill' ? h('div', { class: 'okbox' }, '보관함을 열었어요. 탭으로 돌아가 아이디 칸을 누르거나 [🔑 보관함]을 누르면 채워져요.') : null,
     bar,
     h('div', { id: 'addbox' }),
     table,
     never,
   );
+  if (section === 'add-login') addForm(true);
 }
 
 function pwRow(e) {
@@ -251,128 +251,92 @@ function pwRow(e) {
   );
 }
 
-function addForm() {
+async function addForm(fromTab) {
   const box = document.getElementById('addbox');
-  const site = h('input', { placeholder: 'https://사이트주소' });
+  if (!box) return;
+  // 지금 보고 있는 탭의 사이트를 미리 넣어 준다(https 웹 탭일 때만)
+  let cur = null;
+  try {
+    cur = await call(api.currentSite());
+  } catch {
+    cur = null;
+  }
+  const site = h('input', { placeholder: 'https://사이트주소', value: cur ? cur.origin : '' });
   const user = h('input', { placeholder: '아이디' });
   const pass = h('input', { type: 'password', placeholder: '비밀번호' });
   box.replaceChildren(
     h('div', { class: 'card' },
-      h('h3', {}, '로그인 직접 추가'),
+      h('h3', {}, cur ? `로그인 직접 추가 (지금 탭: ${cur.host})` : '로그인 직접 추가'),
       h('div', { class: 'row' }, site, user, pass,
         h('button', { class: 'pri', onclick: async (e) => { const r = await act(e.currentTarget, () => call(api.pwOp('add', { origin: site.value, username: user.value, password: pass.value }))); if (r) { toast(r === 'updated' ? '비밀번호를 바꿨어요' : '저장했어요'); render(); } } }, '저장'),
         h('button', { onclick: () => box.replaceChildren() }, '취소'),
       ),
     ),
   );
-  site.focus();
+  (cur ? user : site).focus();
+  if (fromTab) section = 'passwords';
 }
 
-// 잠긴 화면: 휴대폰 본인인증 + (필요하면) PC 확인
+// 잠긴 화면(보관함 비밀번호 방식일 때만): 보관함 비밀번호를 넣으면 열린다.
 function renderLocked(lock) {
-  const parts = [h('h2', {}, '🔒 비밀번호 보관함'), h('p', { class: 'sub' }, `저장한 로그인 ${lock.count}개. 본인 확인을 마치면 열려요.`)];
-  if (section === 'unlock-fill') parts.push(h('div', { class: 'okbox' }, lock.canFill ? '자동 채우기가 켜졌어요. 탭으로 돌아가 [채우기]를 누르세요.' : '탭에서 저장된 로그인을 채우려면, 이번에 앱을 켠 뒤 한 번 본인 확인이 필요해요. 아래 PC 확인만 해도 돼요.'));
-  let n = 0;
-  if (lock.hasPhone || lock.needPhone) parts.push(phoneStep(lock, ++n));
-  else parts.push(h('div', { class: 'card' }, h('h3', {}, '휴대폰 본인인증'), h('p', { class: 'muted' }, 'ERP 계정에 휴대폰번호가 없어 휴대폰 인증을 쓸 수 없어요. ERP의 [본인인증 하기]를 먼저 해 주세요. 그때까지는 PC 확인으로만 열려요.')));
-  if (lock.needPc || section === 'unlock-fill' || !lock.hasPhone) parts.push(pcStep(lock, ++n));
+  const parts = [h('h2', {}, '🔒 비밀번호 보관함'), h('p', { class: 'sub' }, `저장한 로그인 ${lock.count}개. 보관함 비밀번호를 정해 두셔서, 넣어야 열려요.`)];
+  if (section === 'unlock-fill') parts.push(h('div', { class: 'okbox' }, lock.canFill ? '자동 채우기가 켜졌어요. 탭으로 돌아가 아이디 칸을 누르세요.' : '탭에서 저장된 로그인을 채우려면, 이번에 앱을 켠 뒤 한 번 보관함 비밀번호를 넣어야 해요. 그 뒤로는 앱을 끄거나 ERP에서 로그아웃할 때까지 채워져요.'));
+  const card = h('div', { class: 'card' }, h('h3', {}, '보관함 비밀번호'));
+  if (lock.pinWait) card.append(h('div', { class: 'warn' }, `여러 번 틀려서 ${lock.pinWait}초 뒤에 다시 할 수 있어요.`));
+  const pin = h('input', { type: 'password', placeholder: '보관함 비밀번호', autocomplete: 'off' });
+  const go2 = async (e) => { const r = await act(e.currentTarget || null, () => call(api.pcPin(pin.value))); if (r && !r.ok) toast(r.message); render(); };
+  pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') go2(e); });
+  card.append(h('div', { class: 'row' }, pin, h('button', { class: 'pri', onclick: go2 }, '열기')));
+  card.append(h('p', { class: 'muted' }, '잊으셨으면 ERP에서 로그아웃했다가 다시 로그인해도 비밀번호는 풀리지 않아요. 보관함 비밀번호는 이 PC에만 있어 되찾을 수 없어요.'));
+  parts.push(card);
+  setTimeout(() => pin.focus(), 0);
   put(...parts);
 }
 
-function phoneStep(lock, n) {
-  const done = !lock.needPhone;
-  const card = h('div', { class: 'card step' + (done ? ' done' : '') }, h('span', { class: 'num' }, done ? '✓' : String(n)));
-  const body = h('div', { style: 'flex:1' }, h('h3', {}, `휴대폰 본인인증 ${lock.phoneMasked ? `(${lock.phoneMasked})` : ''}`));
-  card.append(body);
-  if (done) {
-    body.append(h('p', { class: 'muted' }, '인증했어요.'));
-    return card;
-  }
-  if (lock.phoneIsTest) {
-    body.append(h('div', { class: 'warn' }, '지금 ERP 본인인증은 시험용이라 문자를 보내지 않고 인증번호를 화면에 보여 줘요. 그래서 아래 PC 확인도 함께 받아요. 본인인증 업체 계약이 끝나면 실제 문자·인증 앱으로 바뀌어요.'));
-  }
-  body.append(h('p', { class: 'muted' }, 'ERP 계정에 저장된 휴대폰번호로 인증해요. 다른 번호로는 열리지 않아요.'));
-  if (!phoneSent) {
-    body.append(h('div', { class: 'row' }, h('button', { class: 'pri', onclick: async (e) => {
-      const r = await act(e.currentTarget, () => call(api.phoneStart()));
-      if (!r) return;
-      if (r.provider === 'portone') { phoneSent = false; toast('휴대폰 본인인증을 마쳤어요'); render(); return; }
-      phoneSent = true;
-      testCode = r.testCode || null;
-      render();
-    } }, lock.phoneProvider === 'portone' ? '본인인증 창 열기' : '인증번호 받기')));
-    return card;
-  }
-  const code = h('input', { inputmode: 'numeric', maxlength: '6', placeholder: '인증번호 6자리', autocomplete: 'one-time-code' });
-  if (testCode) body.append(h('div', { class: 'warn' }, '시험용 인증번호: ', h('span', { class: 'code' }, testCode)));
-  body.append(
-    h('div', { class: 'row' }, code,
-      h('button', { class: 'pri', onclick: async (e) => { const r = await act(e.currentTarget, () => call(api.phoneConfirm(code.value))); if (r) { phoneSent = false; testCode = null; toast('휴대폰 본인인증을 마쳤어요'); render(); } } }, '확인'),
-      h('button', { onclick: () => { phoneSent = false; testCode = null; render(); } }, '다시 받기'),
-    ),
-  );
-  setTimeout(() => code.focus(), 0);
-  return card;
-}
-
-function pcStep(lock, n) {
-  const done = !lock.needPc && !(section === 'unlock-fill' && !lock.canFill);
-  const card = h('div', { class: 'card step' + (done ? ' done' : '') }, h('span', { class: 'num' }, done ? '✓' : String(n)));
-  const body = h('div', { style: 'flex:1' }, h('h3', {}, 'PC 확인'));
-  card.append(body);
-  if (done) {
-    body.append(h('p', { class: 'muted' }, '확인했어요.'));
-    return card;
-  }
-  if (lock.pcMethod === 'hello') {
-    body.append(
-      h('p', { class: 'muted' }, 'Windows Hello(PIN·지문·얼굴)로 이 PC 주인인지 확인해요. 창이 뒤에 뜨면 작업 표시줄을 봐 주세요.'),
-      h('div', { class: 'row' }, h('button', { class: 'pri', onclick: async (e) => { const r = await act(e.currentTarget, () => call(api.pcHello())); if (r && !r.ok) toast(r.message); render(); } }, 'Windows Hello로 확인')),
-    );
-    return card;
-  }
-  if (lock.pcMethod === 'pin-setup') {
-    body.append(h('p', { class: 'muted' }, '이 PC에서는 Windows Hello를 쓸 수 없어 보관함 비밀번호로 확인해요. 먼저 정해 주세요(6자 이상). ERP 비밀번호와 다르게 정하는 것을 권해요.'));
-    body.append(pinSetupForm(false));
-    return card;
-  }
-  if (lock.pinWait) body.append(h('div', { class: 'warn' }, `여러 번 틀려서 ${lock.pinWait}초 뒤에 다시 할 수 있어요.`));
-  const pin = h('input', { type: 'password', placeholder: '보관함 비밀번호', autocomplete: 'off' });
-  const go = async (e) => { const r = await act(e.currentTarget || null, () => call(api.pcPin(pin.value))); if (r && !r.ok) toast(r.message); render(); };
-  pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(e); });
-  body.append(h('p', { class: 'muted' }, '보관함 비밀번호를 넣어 주세요.'), h('div', { class: 'row' }, pin, h('button', { class: 'pri', onclick: go }, '확인')));
-  setTimeout(() => pin.focus(), 0);
-  return card;
-}
-
-function pinSetupForm(change) {
-  const cur = change ? h('input', { type: 'password', placeholder: '지금 보관함 비밀번호' }) : null;
-  const a = h('input', { type: 'password', placeholder: '새 보관함 비밀번호 (6자 이상)' });
+// 보관함 비밀번호 정하기·바꾸기·없애기
+function pinForm(lock) {
+  const has = lock.mode === 'pin';
+  const cur = has ? h('input', { type: 'password', placeholder: '지금 보관함 비밀번호' }) : null;
+  const a = h('input', { type: 'password', placeholder: has ? '새 보관함 비밀번호 (6자 이상)' : '보관함 비밀번호 (6자 이상)' });
   const b = h('input', { type: 'password', placeholder: '한 번 더' });
-  return h('div', { class: 'row' }, cur, a, b, h('button', { class: 'pri', onclick: async (e) => {
+  const setBtn = h('button', { class: 'pri', onclick: async (e) => {
     if (a.value !== b.value) return toast('두 칸이 서로 달라요');
-    const r = await act(e.currentTarget, () => call(api.setPin(a.value, cur ? cur.value : '')));
+    const r = await act(e.currentTarget, () => call(api.setLockMode('pin', a.value, cur ? cur.value : '')));
     if (r && !r.ok) return toast(r.message);
-    if (r) { toast('보관함 비밀번호를 정했어요'); render(); }
-  } }, change ? '바꾸기' : '정하기'));
+    if (r) { toast(has ? '보관함 비밀번호를 바꿨어요' : '이제 보관함을 열 때 보관함 비밀번호를 받아요'); render(); }
+  } }, has ? '바꾸기' : '정하기');
+  const rows = [h('div', { class: 'row' }, cur, a, b, setBtn)];
+  if (has) {
+    rows.push(h('div', { class: 'row' }, h('button', { onclick: async (e) => {
+      if (!cur.value) { toast('지금 보관함 비밀번호를 넣어 주세요'); cur.focus(); return; }
+      if (!confirm('보관함 비밀번호를 없앨까요? 그러면 ERP에 로그인만 하면 보관함이 열려요.')) return;
+      const r = await act(e.currentTarget, () => call(api.setLockMode('login', '', cur.value)));
+      if (r && !r.ok) return toast(r.message);
+      if (r) { toast('보관함 비밀번호를 없앴어요. ERP 로그인으로 열려요'); render(); }
+    } }, '보관함 비밀번호 없애기')));
+  }
+  return rows;
 }
 
 // ---------- 잠금 설정 ----------
 function renderSettings(st) {
   const lock = st.lock;
+  const pinMode = lock.mode === 'pin';
   const parts = [h('h2', {}, '⚙ 잠금 설정'), h('p', { class: 'sub' }, `암호화: ${st.crypto}. 파일은 이 PC의 앱 데이터 폴더에 ERP 사용자별로 따로 있어요.`)];
   parts.push(
     h('div', { class: 'card' },
-      h('h3', {}, '보관함을 열 때 받는 확인'),
-      h('p', {}, '보기·고치기·지우기·가져오기·내보내기: ', lock.hasPhone ? `휴대폰 본인인증(${lock.phoneMasked})` : '휴대폰 인증 못 씀(ERP 계정에 번호 없음)', lock.needPc || lock.phoneIsTest || !lock.hasPhone ? ' + PC 확인' : ''),
-      h('p', {}, '탭에서 자동 채우기: 앱을 켠 뒤 처음 한 번 본인 확인(PC 확인만으로도 돼요). 앱을 끄거나 ERP에서 로그아웃하면 다시 받아요.'),
-      lock.phoneIsTest ? h('div', { class: 'warn' }, '지금 ERP 휴대폰 본인인증은 시험용이에요. 화면에 번호가 떠서 누구나 통과할 수 있으므로, PC 확인을 함께 받아 보관함을 지켜요.') : null,
+      h('h3', {}, '보관함을 여는 방법'),
+      h('p', {}, h('b', {}, pinMode ? '지금: ERP 로그인 + 보관함 비밀번호' : '지금: ERP 로그인만')),
+      h('p', { class: 'muted' }, 'ERP에 로그인해서 서버가 누구인지 확인해 준 뒤에만 그 사람의 보관함이 열려요. 로그아웃하거나 다른 사람이 로그인하면 바로 닫혀요.'),
+      pinMode
+        ? h('p', { class: 'muted' }, '보관함 비밀번호를 정해 두셔서, 로그인 뒤에도 보관함을 볼 때(5분마다)와 앱을 켠 뒤 처음 자동 채우기를 할 때 보관함 비밀번호를 받아요.')
+        : h('p', { class: 'muted' }, '여럿이 같은 Windows 계정을 쓰거나 로그인한 채 자리를 비우는 일이 있으면, 보관함 비밀번호를 정해 두는 것을 권해요.'),
     ),
   );
-  const pinCard = h('div', { class: 'card' }, h('h3', {}, '보관함 비밀번호'));
-  if (lock.pcMethod === 'hello') pinCard.append(h('p', { class: 'muted' }, '이 PC는 Windows Hello로 확인해요. 보관함 비밀번호는 Windows Hello를 쓸 수 없는 PC에서만 써요.'));
-  else if (lock.pcMethod === 'pin-setup') pinCard.append(h('p', { class: 'muted' }, '아직 정하지 않았어요. 비밀번호를 저장하려면 먼저 정해 주세요.'), pinSetupForm(false));
-  else pinCard.append(h('p', { class: 'muted' }, '정해 두었어요. 바꾸려면 먼저 보관함 잠금을 풀어 주세요.'), lock.unlocked ? pinSetupForm(true) : h('button', { onclick: () => go('passwords') }, '잠금 풀러 가기'));
+  const pinCard = h('div', { class: 'card' }, h('h3', {}, pinMode ? '보관함 비밀번호 바꾸기·없애기' : '보관함 비밀번호 정하기(선택)'));
+  pinCard.append(h('p', { class: 'muted' }, 'ERP 비밀번호와 다르게 정해 주세요. 이 PC에만 저장해(되돌릴 수 없게 바꿔서) 잊으면 되찾을 수 없어요.'));
+  if (lock.pinWait) pinCard.append(h('div', { class: 'warn' }, `여러 번 틀려서 ${lock.pinWait}초 뒤에 다시 할 수 있어요.`));
+  pinCard.append(...pinForm(lock));
   parts.push(pinCard);
   parts.push(
     h('div', { class: 'card' },
@@ -380,6 +344,7 @@ function renderSettings(st) {
       h('ul', {},
         h('li', {}, '비밀번호는 이 PC에만 암호화해 저장하고 ERP 서버·AI로 보내지 않아요. AI 옆 창과 맡기기는 이 창을 읽지 못해요.'),
         h('li', {}, 'Windows 암호화(DPAPI)라 다른 Windows 계정이나 다른 PC로 파일을 옮기면 열리지 않아요.'),
+        h('li', {}, '사이트에서 로그인하면 저장할지 묻고, 아이디 칸을 누르면 저장된 아이디·비밀번호를 채워요(빈 칸에만).'),
         h('li', {}, '다른 브라우저의 비밀번호 저장소를 직접 열지는 않아요. 옮기려면 그 브라우저에서 비밀번호 CSV를 내보낸 뒤 가져오기를 쓰세요.'),
         h('li', {}, 'ERP 로그인 화면(ERP 탭)의 비밀번호는 저장하지 않아요.'),
       ),

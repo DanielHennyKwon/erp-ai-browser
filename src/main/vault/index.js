@@ -7,30 +7,22 @@ const B = require('./bookmarks');
 const L = require('./logins');
 const { ProfileStore, profileKey, hashPin, checkPin, pinProblem } = require('./store');
 const { VaultLock } = require('./lock');
-const reauth = require('./reauth');
 const { findBrowserProfiles } = require('./browsers');
 const { jwtSub } = require('../erp-session');
 
-const PROVIDER_TTL_MS = 10 * 60 * 1000;
-
 class VaultService {
-  constructor({ baseDir, config, cipher, getSession, fetchImpl = fetch, platform = process.platform, hello = reauth.windowsHello, browserOpts = {}, now = Date.now }) {
+  constructor({ baseDir, config, cipher, getSession, fetchImpl = fetch, platform = process.platform, browserOpts = {}, now = Date.now }) {
     this.baseDir = baseDir;
     this.config = config;
     this.cipher = cipher;
     this.getSession = getSession; // () => ERP 세션 { accessToken, userId } (메모리에서만)
     this.fetchImpl = fetchImpl;
     this.platform = platform;
-    this.hello = hello;
     this.browserOpts = browserOpts;
     this.now = now;
     this.lock = new VaultLock({ now });
     this.user = null;
     this.listeners = new Set();
-    this.provider = { value: null, at: 0 };
-    this.helloAvail = null;
-    this.phoneCheck = null;
-    this.contact = null;
   }
 
   onChange(fn) {
@@ -64,8 +56,6 @@ class VaultService {
     const uid = sessionUid && confirmed ? sessionUid : null;
     if (!uid && !this.user) return;
     this.lock.reset();
-    this.phoneCheck = null;
-    this.contact = null;
     if (!uid) {
       this.user = null;
       this._emit('user');
@@ -119,6 +109,19 @@ class VaultService {
     return { items: B.flatten(u.bookmarks), ...B.count(u.bookmarks.root) };
   }
 
+  // 탭 위 북마크 줄(로그인 전이면 null)
+  barItems() {
+    if (!this.user || !this.cipher.available()) return null;
+    return B.barItems(this.user.bookmarks);
+  }
+
+  // 폴더 하나(북마크 줄의 폴더 단추 메뉴용)
+  folderNode(id) {
+    if (!this.user) return null;
+    const n = B.find(this.user.bookmarks, String(id));
+    return n && n.node && n.node.type === 'folder' ? n.node : null;
+  }
+
   isBookmarked(url) {
     if (!this.user) return false;
     return B.findByUrl(this.user.bookmarks, url).length > 0;
@@ -154,7 +157,7 @@ class VaultService {
   importBookmarkHtml(html, sourceName = 'HTML 파일') {
     const u = this._need();
     const parsed = B.parseBookmarkHtml(html);
-    const r = B.mergeImported(u.bookmarks, parsed.folder, { title: `가져온 북마크 (${sourceName}, ${today(this.now())})` });
+    const r = B.mergeImportedWithBar(u.bookmarks, parsed.folder, { title: `가져온 북마크 (${sourceName}, ${today(this.now())})` });
     if (r.added) this._saveBookmarks();
     return { ...r, skipped: parsed.skipped };
   }
@@ -168,7 +171,7 @@ class VaultService {
     const p = findBrowserProfiles(this.browserOpts).find((x) => x.id === id);
     if (!p) throw new Error('그 브라우저의 북마크를 찾지 못했어요');
     const parsed = B.parseChromeBookmarks(fs.readFileSync(p.file, 'utf8'), p.label);
-    const r = B.mergeImported(u.bookmarks, parsed.folder, { title: `가져온 북마크 (${p.label}, ${today(this.now())})` });
+    const r = B.mergeImportedWithBar(u.bookmarks, parsed.folder, { title: `가져온 북마크 (${p.label}, ${today(this.now())})` });
     if (r.added) this._saveBookmarks();
     return { ...r, skipped: parsed.skipped, label: p.label };
   }
@@ -179,88 +182,75 @@ class VaultService {
 
   // ---------- 잠금 ----------
 
-  async _providerNow() {
-    if (this.provider.value && this.now() - this.provider.at < PROVIDER_TTL_MS) return this.provider.value;
-    const v = await reauth.identityProvider(this.config, this.fetchImpl);
-    if (v) this.provider = { value: v, at: this.now() };
-    return v || 'test'; // 모르면 시험용으로 보고 PC 확인까지 받는다
+  // ---------- 잠금 방식(0.6.3) ----------
+  // 'login': ERP 로그인으로 사용자가 확인되면 보관함이 바로 열린다(기본).
+  // 'pin'  : 로그인 뒤에도 보관함 비밀번호를 넣어야 열린다(사용자가 고름). 한 번 열면 5분, 무언가 할 때마다 연장.
+  //          자동 채우기는 이번 실행에서 한 번 열면 앱을 끄거나 ERP에서 로그아웃할 때까지.
+  // 0.6.2까지 보관함 비밀번호를 정해 둔 사람은 'pin'으로 이어 간다.
+  lockMode() {
+    const u = this.user;
+    if (!u) return 'login';
+    if (u.lockFile.mode === 'login') return 'login';
+    return u.lockFile.mode === 'pin' || u.lockFile.pin ? 'pin' : 'login';
   }
 
-  async _contactNow() {
-    if (this.contact) return this.contact;
-    const s = this.getSession();
-    if (!s || !s.loggedIn) throw new Error('ERP에 로그인해 주세요');
-    const c = await reauth.fetchMyContact(this.config, s, this.fetchImpl);
-    if (!c.ok) throw new Error(c.message);
-    this.contact = c;
-    return c;
+  _canView() {
+    return this.lockMode() === 'login' ? !!this.user : this.lock._fresh(this.lock.pcAt);
   }
 
-  async _cfg() {
-    const [phoneProvider, contact] = await Promise.all([this._providerNow(), this._contactNow().catch(() => null)]);
-    return { phoneProvider, hasPhone: !!(contact && contact.phone), contact };
-  }
-
-  async _pcMethod() {
-    if (this.platform === 'win32') {
-      if (this.helloAvail === null) {
-        const r = await this.hello({ mode: 'check' });
-        this.helloAvail = r.status === 'available';
-      }
-      if (this.helloAvail) return 'hello';
-    }
-    return this.user && this.user.lockFile.pin ? 'pin' : 'pin-setup';
+  _canFill() {
+    return this.lockMode() === 'login' ? !!this.user : this.lock.canFill();
   }
 
   // 화면에 보여 줄 잠금 상태(비밀번호·아이디는 넣지 않는다)
   async lockState() {
     const u = this._need();
-    const cfg = await this._cfg();
-    const missing = this.lock.missing(cfg);
     return {
-      unlocked: this.lock.canView(cfg),
-      needPhone: missing.phone,
-      needPc: missing.pc,
-      phoneIsTest: missing.phoneIsTest,
-      phoneProvider: cfg.phoneProvider,
-      phoneMasked: cfg.contact ? reauth.maskPhone(cfg.contact.phone) : '',
-      hasPhone: cfg.hasPhone,
-      pcMethod: await this._pcMethod(),
+      mode: this.lockMode(),
+      unlocked: this._canView(),
+      hasPin: !!u.lockFile.pin,
       pinWait: this.lock.pinWaitSeconds(),
-      canFill: this.lock.canFill(),
+      canFill: this._canFill(),
       count: u.logins.entries.length,
     };
   }
 
-  async phoneStart() {
-    this._need();
-    const c = await this._contactNow();
-    this.phoneCheck = new reauth.PhoneCheck({ config: this.config, contact: c, fetchImpl: this.fetchImpl });
-    const r = await this.phoneCheck.start();
-    this.provider = { value: r.provider, at: this.now() };
-    return r;
-  }
-
-  async phoneConfirm(code) {
-    this._need();
-    if (!this.phoneCheck) throw new Error('인증을 먼저 시작해 주세요');
-    await this.phoneCheck.confirm(code);
-    this.phoneCheck = null;
-    this.lock.markPhone();
-    this._emit('lock');
-    return this.lockState();
-  }
-
-  async pcHello() {
-    this._need();
-    const r = await this.hello({ mode: 'verify' });
-    if (r.status === 'verified') {
-      this.lock.markPc();
-      this._emit('lock');
-      return { ok: true };
+  // 잠금 방식 바꾸기. 'pin'으로: 새 비밀번호(바꿀 때는 지금 비밀번호도). 'login'으로: 지금 비밀번호 확인.
+  async setLockMode({ mode, pin, current }) {
+    const u = this._need();
+    const now = this.lockMode();
+    const wait = this.lock.pinWaitSeconds();
+    const checkCurrent = () => {
+      if (wait) return `여러 번 틀려서 ${wait}초 뒤에 다시 해 주세요`;
+      if (!checkPin(String(current || ''), u.lockFile.pin)) {
+        this.lock.pinFailed();
+        return '지금 보관함 비밀번호가 맞지 않아요';
+      }
+      return null;
+    };
+    if (mode === 'pin') {
+      const bad = pinProblem(pin);
+      if (bad) return { ok: false, message: bad };
+      if (now === 'pin' && u.lockFile.pin) {
+        const err = checkCurrent();
+        if (err) return { ok: false, message: err };
+      }
+      u.lockFile.pin = hashPin(pin);
+      u.lockFile.mode = 'pin';
+    } else if (mode === 'login') {
+      if (now === 'pin' && u.lockFile.pin) {
+        const err = checkCurrent();
+        if (err) return { ok: false, message: err };
+      }
+      delete u.lockFile.pin;
+      u.lockFile.mode = 'login';
+    } else {
+      return { ok: false, message: '잠금 방식이 올바르지 않아요' };
     }
-    if (r.status === 'unavailable') this.helloAvail = false;
-    return { ok: false, status: r.status, message: r.status === 'canceled' ? '확인을 취소했어요' : r.status === 'unavailable' ? 'Windows Hello를 쓸 수 없어요. 보관함 비밀번호로 확인해 주세요' : 'Windows 확인을 마치지 못했어요' };
+    u.store.write('lock', u.lockFile);
+    this.lock.markPc();
+    this._emit('lock');
+    return { ok: true, mode: u.lockFile.mode };
   }
 
   pcPin(pin) {
@@ -277,27 +267,9 @@ class VaultService {
     return { ok: true };
   }
 
-  // 처음 정할 때는 휴대폰 인증(시험용이 아닌 경우)이나 Windows 확인을 먼저 받는다. 바꿀 때는 지금 비밀번호도 받는다.
+  // 0.5.0 화면과의 호환: 보관함 비밀번호 정하기·바꾸기 = 'pin' 방식으로
   async setPin({ pin, current }) {
-    const u = this._need();
-    const bad = pinProblem(pin);
-    if (bad) return { ok: false, message: bad };
-    if (u.lockFile.pin) {
-      if (!this.lock.canView(await this._cfg())) return { ok: false, message: '잠금을 먼저 풀어 주세요' };
-      if (!checkPin(current, u.lockFile.pin)) return { ok: false, message: '지금 보관함 비밀번호가 맞지 않아요' };
-    } else if (u.logins.entries.length) {
-      // 이미 저장한 비밀번호가 있는데 보관함 비밀번호를 새로 정하는 경우(Windows Hello를 쓰다가 끈 경우 등):
-      // 시험용 휴대폰 인증으로는 정할 수 없다(아무나 통과할 수 있으므로).
-      const cfg = await this._cfg();
-      if (cfg.phoneProvider !== 'portone' || !this.lock._fresh(this.lock.phoneAt)) {
-        return { ok: false, message: '이미 저장한 비밀번호가 있어요. Windows Hello를 다시 켜거나, 실제 휴대폰 본인인증이 열린 뒤에 정할 수 있어요' };
-      }
-    }
-    u.lockFile.pin = hashPin(pin);
-    u.store.write('lock', u.lockFile);
-    this.lock.markPc();
-    this._emit('lock');
-    return { ok: true };
+    return this.setLockMode({ mode: 'pin', pin, current });
   }
 
   lockNow() {
@@ -307,7 +279,7 @@ class VaultService {
 
   async _requireView() {
     this._need();
-    if (!this.lock.canView(await this._cfg())) throw Object.assign(new Error('보관함이 잠겨 있어요. 본인 확인을 다시 해 주세요'), { code: 'locked' });
+    if (!this._canView()) throw Object.assign(new Error('보관함이 잠겨 있어요. 본인 확인을 다시 해 주세요'), { code: 'locked' });
     this.lock.touch();
   }
 
@@ -384,13 +356,10 @@ class VaultService {
     return { kind: c.kind, origin, host: L.hostLabel(origin), username: String(username || '').slice(0, 300), password };
   }
 
-  // 처음 저장하기 전에 잠글 방법이 있어야 한다: Windows Hello, 보관함 비밀번호, 또는 실제 휴대폰 인증.
+  // 0.6.3부터 저장 전에 따로 정할 것이 없다(ERP 로그인으로 확인된 사람의 보관함, 원하면 보관함 비밀번호).
   async saveBlocker() {
     this._need();
-    if ((await this._pcMethod()) !== 'pin-setup') return null;
-    const cfg = await this._cfg();
-    if (cfg.phoneProvider === 'portone' && cfg.hasPhone) return null;
-    return '비밀번호를 저장하기 전에 보관함 비밀번호를 정해 주세요. 보관함을 열 때 본인 확인에 써요.';
+    return null;
   }
 
   async saveCaptured(p) {
@@ -421,14 +390,34 @@ class VaultService {
       origin,
       host: L.hostLabel(origin),
       count: list.length,
-      canFill: this.lock.canFill(),
-      accounts: this.lock.canFill() ? list.slice(0, 5).map((e) => ({ id: e.id, username: e.username || '(아이디 없음)' })) : [],
+      mode: this.lockMode(),
+      canFill: this._canFill(),
+      accounts: this._canFill() ? list.slice(0, 5).map((e) => ({ id: e.id, username: e.username || '(아이디 없음)' })) : [],
     };
+  }
+
+  // 아이디·비밀번호 칸을 눌렀을 때(0.6.3) 무엇을 할지.
+  //  - 'fill'  : 이 사이트 계정이 하나이고 채울 수 있음 → 빈 칸에 바로 채움
+  //  - 'choose': 계정이 여럿 → 고르는 줄을 띄움
+  //  - 'unlock': 보관함 비밀번호 방식이라 아직 잠김 → [보관함 열기] 줄
+  //  - null    : 이 사이트에 저장된 계정 없음
+  focusPlan(url) {
+    const offer = this.fillOffer(url);
+    if (!offer) return null;
+    if (!offer.canFill) return { action: 'unlock', offer };
+    if (offer.count === 1) return { action: 'fill', id: offer.accounts[0].id, offer };
+    return { action: 'choose', offer };
+  }
+
+  // 지금 탭의 사이트(관리 창에서 [이 사이트 로그인 추가]를 누를 때 미리 채움)
+  siteOf(url) {
+    const origin = L.originOf(url);
+    return origin ? { origin, host: L.hostLabel(origin) } : null;
   }
 
   // 채울 값. 그 사이트에 저장된 항목이고, 이번 실행에서 본인 확인을 한 뒤일 때만.
   fillValue(id, url) {
-    if (!this.user || !this.lock.canFill()) return null;
+    if (!this.user || !this._canFill()) return null;
     const origin = L.originOf(url);
     const e = this.user.logins.entries.find((x) => x.id === id);
     if (!e || !origin || !L.sameSite(e.origin, origin)) return null;

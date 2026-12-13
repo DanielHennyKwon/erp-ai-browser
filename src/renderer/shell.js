@@ -793,21 +793,16 @@ api.onInfobar((bar) => {
   const buttons = [];
   if (bar.kind === 'save' || bar.kind === 'update') {
     text.append(strong(bar.host), bar.kind === 'update' ? ' 비밀번호가 바뀌었어요. 보관함에 바꿔 저장할까요? (' : ' 로그인을 보관함에 암호화해 저장할까요? (', bar.username || '아이디 없음', ')');
-    if (bar.needPin) {
-      text.append(' · 먼저 보관함 비밀번호를 정해야 해요');
-      buttons.push(ibButton('보관함 비밀번호 정하기', 'primary', act('setup-pin')), ibButton('정했어요, 저장', '', act('save')));
-    } else {
-      buttons.push(ibButton(bar.kind === 'update' ? '바꿔 저장' : '저장', 'primary', act('save')));
-      if (bar.kind === 'save') buttons.push(ibButton('이 사이트는 안 함', 'ghost', act('never')));
-    }
+    buttons.push(ibButton(bar.kind === 'update' ? '바꿔 저장' : '저장', 'primary', act('save')));
+    if (bar.kind === 'save') buttons.push(ibButton('이 사이트는 안 함', 'ghost', act('never')));
     buttons.push(ibButton('닫기', 'ghost', act('dismiss')));
   } else if (bar.kind === 'fill') {
     text.append(strong(bar.host), ` 에 저장된 로그인이 ${bar.count}개 있어요.`);
     if (bar.canFill) {
       for (const a of bar.accounts || []) buttons.push(ibButton(`채우기: ${a.username}`, 'primary', act('fill', a.id)));
     } else {
-      text.append(' 채우려면 본인 확인이 필요해요.');
-      buttons.push(ibButton('본인 확인하고 채우기', 'primary', act('unlock')));
+      text.append(' 보관함 비밀번호를 넣으면 채울 수 있어요.');
+      buttons.push(ibButton('보관함 열고 채우기', 'primary', act('unlock')));
     }
     buttons.push(ibButton('닫기', 'ghost', act('dismiss')));
   }
@@ -815,29 +810,98 @@ api.onInfobar((bar) => {
 });
 
 
-// ---------- 오른쪽 구글·네이버 창 ----------
-// 웹 화면은 메인 프로세스가 놓고, 셸은 같은 자리에 머리 줄(이름·단추)만 그린다.
-api.onPortalWidth((w) => {
-  document.documentElement.style.setProperty('--portal-w', `${Number(w) || 0}px`);
-  $('portal').hidden = !(Number(w) > 0);
+// ---------- 구글·네이버 탭 · [🔑 보관함] ----------
+$('start-tabs').addEventListener('click', () => api.startTabsOpen());
+$('start-tabs').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const r = e.currentTarget.getBoundingClientRect();
+  api.startTabsMenu(r.left, r.bottom);
 });
-api.onPortal((st) => {
-  $('portal-toggle').classList.toggle('on', !!st.open);
-  const heads = document.querySelectorAll('#portal .phead');
-  (st.panes || []).forEach((p, i) => {
-    const h = heads[i];
-    if (!h) return;
-    h.querySelector('.pname').textContent = p.name;
-    h.querySelector('.ptitle').textContent = p.title && p.title !== p.name ? p.title : '';
-  });
+$('vault-quick').addEventListener('click', async (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const res = await api.vaultQuick(r.left, r.bottom);
+  if (res && res.message) toast(res.message);
 });
-$('portal-toggle').addEventListener('click', () => api.portalToggle());
-for (const h of document.querySelectorAll('#portal .phead')) {
-  h.addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-act]');
-    if (b) api.portalAction(Number(h.dataset.pane), b.dataset.act);
-  });
+
+// ---------- 탭 위 북마크 줄 ----------
+// 북마크 이름·주소만 온다. 줄에 다 안 들어가면 » 메뉴로.
+let bmBar = { ready: false, items: [] };
+function bmButton(it) {
+  const b = document.createElement('button');
+  b.className = 'bm' + (it.type === 'folder' ? ' folder' : '');
+  b.textContent = (it.type === 'folder' ? '📁 ' : '') + (it.title || it.url || '(이름 없음)');
+  b.title = it.type === 'folder' ? `${it.title} (${it.count}개)` : `${it.title}\n${it.url}`;
+  b.dataset.id = it.id;
+  if (it.type === 'folder') {
+    b.addEventListener('click', (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      api.barFolder(it.id, r.left, r.bottom);
+    });
+  } else {
+    b.addEventListener('click', (e) => api.barOpen(it.id, e.ctrlKey || e.metaKey));
+    b.addEventListener('auxclick', (e) => {
+      if (e.button === 1) api.barOpen(it.id, true);
+    });
+  }
+  return b;
 }
+function fitBmBar() {
+  const box = $('bmbar-items');
+  const more = $('bmbar-more');
+  const kids = Array.from(box.children);
+  for (const k of kids) k.hidden = false;
+  more.hidden = true;
+  if (!bmBar.ready || !kids.length) return;
+  if (kids[kids.length - 1].getBoundingClientRect().right <= box.getBoundingClientRect().right + 0.5) return; // 다 들어감
+  more.hidden = false; // » 자리를 빼고 잰다
+  const limit = box.getBoundingClientRect().right;
+  let firstHidden = -1;
+  kids.forEach((k, i) => {
+    if (firstHidden >= 0 || k.getBoundingClientRect().right > limit + 0.5) {
+      if (firstHidden < 0) firstHidden = i;
+      k.hidden = true;
+    }
+  });
+  if (firstHidden >= 0) {
+    more.hidden = false;
+    more.dataset.from = String(firstHidden);
+  }
+}
+function renderBmBar() {
+  const box = $('bmbar-items');
+  box.textContent = '';
+  if (!bmBar.ready) {
+    const s = document.createElement('span');
+    s.className = 'bm-note';
+    s.textContent = bmBar.message || 'ERP에 로그인하면 내 북마크가 여기에 보여요.';
+    box.append(s);
+  } else if (!bmBar.items.length) {
+    const s = document.createElement('span');
+    s.className = 'bm-note';
+    s.textContent = '아직 북마크가 없어요. ☆을 누르거나 [가져오기]로 다른 브라우저 북마크를 가져와 보세요.';
+    box.append(s);
+  } else {
+    for (const it of bmBar.items) box.append(bmButton(it));
+  }
+  $('bmbar-import').disabled = !bmBar.ready;
+  $('bmbar-manage').disabled = !bmBar.ready;
+  requestAnimationFrame(fitBmBar);
+}
+api.onBookmarkBar((st) => {
+  bmBar = st || { ready: false, items: [] };
+  renderBmBar();
+});
+window.addEventListener('resize', () => requestAnimationFrame(fitBmBar));
+$('bmbar-more').addEventListener('click', (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  api.barFolder('overflow', r.left, r.bottom, Number(e.currentTarget.dataset.from) || 0);
+});
+$('bmbar-import').addEventListener('click', (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  api.barImport(r.left, r.bottom);
+});
+$('bmbar-manage').addEventListener('click', () => api.openVault('bookmarks'));
+renderBmBar();
 
 // ---------- 로그인 상태 보호 ----------
 let guardState = null;

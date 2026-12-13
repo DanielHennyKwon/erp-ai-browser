@@ -293,46 +293,77 @@ test('보관함: ERP 로그인 확인 전에는 닫혀 있고, 사람마다 따�
   assert.equal(v.status().ready, false);
 });
 
-test('보관함: 시험용 휴대폰 + 보관함 비밀번호로 열기, 잠겨 있으면 목록 못 봄', async () => {
-  const { v, session, erp } = service({ provider: 'test' });
+test('보관함(0.6.3): ERP 로그인만으로 열림, 저장 묻기·바로 저장, 비밀번호는 서버로 안 보냄', async () => {
+  const { v, session, erp } = service();
   v.setUser(session, { ok: true });
-  // 보관함 비밀번호 없이는 처음 저장을 막는다
+  let st = await v.lockState();
+  assert.equal(st.mode, 'login');
+  assert.equal(st.unlocked, true);
+  assert.equal(st.canFill, true);
   const p = v.captured({ url: 'https://shop.example/login', username: 'kim', password: 's3cret!' });
   assert.equal(p.kind, 'new');
-  await assert.rejects(v.saveCaptured(p), /보관함 비밀번호/);
-  assert.equal((await v.setPin({ pin: 'mango-77' })).ok, true);
-  assert.equal(await v.saveCaptured(p), 'added');
+  assert.equal(await v.saveCaptured(p), 'added'); // 보관함 비밀번호 없이도 저장
   assert.equal(v.captured({ url: 'https://shop.example/x', username: 'kim', password: 's3cret!' }), null); // 같으면 안 물음
+  assert.equal(v.captured({ url: 'https://shop.example/x', username: 'kim', password: 'new-pw' }).kind, 'update');
   assert.equal(v.captured({ url: 'http://shop.example/x', username: 'kim', password: 'zz' }), null); // http는 안 받음
-
-  v.lockNow();
-  let st = await v.lockState();
-  assert.equal(st.unlocked, false);
-  assert.equal(st.needPhone, true);
-  assert.equal(st.needPc, true);
-  assert.equal(st.phoneIsTest, true);
-  assert.equal(st.phoneMasked, '010-****-5678');
-  await assert.rejects(v.loginList(), /잠겨/);
-  await assert.rejects(v.reveal('x'), /잠겨/);
-
-  const s = await v.phoneStart();
-  assert.equal(s.testCode, '123456');
-  const startCall = erp.calls.find((c) => c.url.endsWith('/identity') && JSON.parse(c.opts.body).action === 'start');
-  assert.equal(JSON.parse(startCall.opts.body).phone, '01012345678'); // ERP 계정 번호로 고정
-  await assert.rejects(v.phoneConfirm('000000'), /맞지 않/);
-  await v.phoneConfirm('123456');
-  st = await v.lockState();
-  assert.equal(st.unlocked, false); // 시험용이라 PC 확인도 필요
-  assert.equal(v.pcPin('wrong-pin').ok, false);
-  assert.equal(v.pcPin('mango-77').ok, true);
-  st = await v.lockState();
-  assert.equal(st.unlocked, true);
   const list = await v.loginList();
   assert.equal(list.entries.length, 1);
   assert.equal(JSON.stringify(list).includes('s3cret!'), false);
   assert.equal(await v.reveal(list.entries[0].id), 's3cret!');
-  // 비밀번호는 ERP 서버로 보내지 않았다
+  // 직접 추가·고치기
+  assert.equal(await v.loginOp('add', { origin: 'https://bank.example', username: 'lee', password: 'pw-1' }), 'added');
+  const id = (await v.loginList()).entries.find((e) => e.username === 'lee').id;
+  await v.loginOp('edit', { id, username: 'lee2', password: 'pw-2' });
+  assert.equal(await v.reveal(id), 'pw-2');
+  // 로그아웃하면 닫힘
+  v.setUser({ loggedIn: false }, null);
+  await assert.rejects(v.loginList(), /로그인/);
+  assert.equal(v.fillOffer('https://shop.example/login'), null);
   assert.equal(erp.calls.some((c) => String(c.opts.body || '').includes('s3cret!')), false);
+});
+
+test('보관함(0.6.3): 고르면 보관함 비밀번호로 잠금, 바꾸기·없애기는 지금 비밀번호 확인', async () => {
+  const { v, session } = service();
+  v.setUser(session, { ok: true });
+  assert.equal((await v.setLockMode({ mode: 'pin', pin: '123' })).ok, false); // 너무 짧음
+  assert.equal((await v.setLockMode({ mode: 'pin', pin: 'mango-77' })).ok, true);
+  let st = await v.lockState();
+  assert.equal(st.mode, 'pin');
+  assert.equal(st.unlocked, true); // 방금 정했으니 열린 채
+  v.lockNow();
+  st = await v.lockState();
+  assert.equal(st.unlocked, false);
+  await assert.rejects(v.loginList(), /잠겨/);
+  await assert.rejects(v.importPasswordCsv('name,url,username,password\na,https://a.com,u,p'), /잠겨/);
+  assert.equal(v.pcPin('wrong-pin').ok, false);
+  assert.equal(v.pcPin('mango-77').ok, true);
+  assert.equal((await v.lockState()).unlocked, true);
+  // 바꾸기: 지금 비밀번호가 틀리면 안 됨
+  assert.equal((await v.setLockMode({ mode: 'pin', pin: 'peach-88', current: 'nope-nope' })).ok, false);
+  assert.equal((await v.setLockMode({ mode: 'pin', pin: 'peach-88', current: 'mango-77' })).ok, true);
+  // 다시 켜도(새 실행) 보관함 비밀번호 방식이 이어짐
+  v.setUser({ loggedIn: false }, null);
+  v.setUser(session, { ok: true });
+  st = await v.lockState();
+  assert.equal(st.mode, 'pin');
+  assert.equal(st.unlocked, false);
+  assert.equal(st.canFill, false);
+  // 없애기
+  assert.equal((await v.setLockMode({ mode: 'login', current: 'mango-77' })).ok, false);
+  assert.equal((await v.setLockMode({ mode: 'login', current: 'peach-88' })).ok, true);
+  st = await v.lockState();
+  assert.equal(st.mode, 'login');
+  assert.equal(st.hasPin, false);
+  assert.equal(st.unlocked, true);
+});
+
+test('보관함(0.6.3): 0.6.2까지 정해 둔 보관함 비밀번호는 그대로 이어 감', () => {
+  const { v, session } = service();
+  v.setUser(session, { ok: true });
+  v.user.lockFile = { pin: hashPin('mango-77') }; // 예전 파일(mode 없음)
+  assert.equal(v.lockMode(), 'pin');
+  v.user.lockFile = {};
+  assert.equal(v.lockMode(), 'login');
 });
 
 test('보관함: 채우기는 본인 확인 뒤, 같은 사이트에만', async () => {
@@ -355,30 +386,90 @@ test('보관함: 채우기는 본인 확인 뒤, 같은 사이트에만', async 
   assert.equal(v.fillOffer('https://other.example/'), null);
 });
 
-test('보관함: 실제 휴대폰 인증(portone)이면 휴대폰만으로 열림, Windows Hello 쓰는 PC', async () => {
-  const { v, session } = service({ provider: 'portone', platform: 'win32', helloStatus: 'verified' });
+test('보관함(0.6.3): 아이디 칸을 누르면 하나면 바로 채움, 여럿이면 고르기, 잠겼으면 열기', async () => {
+  const { v, session } = service();
   v.setUser(session, { ok: true });
-  let st = await v.lockState();
-  assert.equal(st.pcMethod, 'hello');
-  assert.equal(st.needPc, false);
-  assert.equal(await v.saveBlocker(), null);
-  v.phoneCheck = { confirm: async () => ({ ok: true }) };
-  await v.phoneConfirm();
-  st = await v.lockState();
-  assert.equal(st.unlocked, true);
-  assert.equal((await v.pcHello()).ok, true);
+  assert.equal(v.focusPlan('https://shop.example/login'), null);
+  await v.loginOp('add', { origin: 'https://shop.example', username: 'kim', password: 'pw1' });
+  let plan = v.focusPlan('https://www.shop.example/login');
+  assert.equal(plan.action, 'fill');
+  assert.deepEqual(v.fillValue(plan.id, 'https://shop.example/login'), { username: 'kim', password: 'pw1' });
+  await v.loginOp('add', { origin: 'https://shop.example', username: 'park', password: 'pw2' });
+  plan = v.focusPlan('https://shop.example/login');
+  assert.equal(plan.action, 'choose');
+  assert.equal(plan.offer.accounts.length, 2);
+  await v.setLockMode({ mode: 'pin', pin: 'mango-77' });
+  v.lock.reset(); // 새로 켠 것처럼
+  plan = v.focusPlan('https://shop.example/login');
+  assert.equal(plan.action, 'unlock');
+  assert.deepEqual(plan.offer.accounts, []); // 열기 전에는 아이디도 안 보여 줌
+  assert.deepEqual(v.siteOf('https://www.shop.example/a?b=1'), { origin: 'https://www.shop.example', host: 'www.shop.example' });
+  assert.equal(v.siteOf('http://shop.example/'), null);
 });
 
-test('보관함: CSV 가져오기·내보내기는 잠금 풀린 뒤만, 저장 안 할 사이트', async () => {
-  const { v, session } = service({ provider: 'test' });
+test('보관함: CSV 가져오기·내보내기는 로그인 뒤, 저장 안 할 사이트', async () => {
+  const { v, session } = service();
+  await assert.rejects(v.importPasswordCsv('name,url,username,password\na,https://a.com,u,p'), /로그인/);
   v.setUser(session, { ok: true });
-  await assert.rejects(v.importPasswordCsv('name,url,username,password\na,https://a.com,u,p'), /잠겨/);
-  await v.setPin({ pin: 'mango-77' });
-  await v.phoneStart();
-  await v.phoneConfirm('123456');
   const r = await v.importPasswordCsv('name,url,username,password\na,https://a.com,u,p\nb,https://b.com,v,q');
   assert.deepEqual(r, { added: 2, updated: 0, same: 0, skipped: 0 });
   assert.match(await v.exportPasswordCsv(), /https:\/\/b\.com\/,v,q/);
   v.neverFor('https://c.com');
   assert.equal(v.captured({ url: 'https://c.com/login', username: 'x', password: 'y' }), null);
+});
+
+test('북마크(0.6.3): 가져온 북마크바는 탭 위 북마크 줄로, 나머지는 날짜 폴더로', () => {
+  const tree = B.emptyTree();
+  tree.root.children.push({ id: 'x1', type: 'url', title: '이미', url: 'https://dup.example/' });
+  const imported = {
+    type: 'folder',
+    title: '크롬',
+    children: [
+      { type: 'folder', title: '북마크바', children: [
+        { type: 'url', title: '홈택스', url: 'https://www.hometax.go.kr/' },
+        { type: 'url', title: '중복', url: 'https://dup.example/' },
+        { type: 'folder', title: '업무', children: [{ type: 'url', title: '위택스', url: 'https://www.wetax.go.kr/' }] },
+      ] },
+      { type: 'folder', title: '기타 북마크', children: [{ type: 'url', title: '뉴스', url: 'https://news.example/' }] },
+    ],
+  };
+  const r = B.mergeImportedWithBar(tree, imported, { title: '가져온 북마크 (크롬, 2026-12-13)' });
+  assert.equal(r.bar, 2); // 홈택스 + 업무 폴더 안 위택스
+  assert.equal(r.dup, 1);
+  assert.equal(r.added, 3);
+  const bar = B.barItems(tree);
+  assert.deepEqual(bar.map((b) => b.title), ['이미', '홈택스', '업무', '가져온 북마크 (크롬, 2026-12-13)']);
+  assert.equal(bar.find((b) => b.title === '업무').count, 1);
+  assert.equal(bar[1].url, 'https://www.hometax.go.kr/');
+  // 다시 가져와도 북마크 줄에 겹쳐 쌓이지 않음
+  const r2 = B.mergeImportedWithBar(tree, imported, { title: '또' });
+  assert.equal(r2.bar, 0);
+  assert.equal(B.barItems(tree).filter((b) => b.title === '홈택스').length, 1);
+});
+
+test('북마크(0.6.3): 크롬 JSON·HTML 가져오기도 북마크바를 북마크 줄로', () => {
+  const { v, session } = service();
+  v.setUser(session, { ok: true });
+  const r = v.importBookmarkHtml(CHROME_HTML, 'bookmarks.html');
+  assert.ok(r.added > 0);
+  const items = v.barItems();
+  assert.ok(items.length >= 1);
+  assert.ok(B.BAR_RE.test('북마크바') && B.BAR_RE.test('Bookmarks bar') && B.BAR_RE.test('즐겨찾기 모음') && !B.BAR_RE.test('업무'));
+  v.setUser({ loggedIn: false }, null);
+  assert.equal(v.barItems(), null);
+});
+
+test('구글·네이버 탭(0.6.3): 기본 탭, 설정, 이미 열린 탭 찾기', () => {
+  const ST = require('../src/main/start-tabs');
+  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.name), ['구글', '네이버']);
+  assert.deepEqual(ST.startTabsFrom({ startTabs: [{ name: 'A', url: 'http://a' }] }), ST.DEFAULT_START_TABS, 'https만');
+  assert.deepEqual(ST.startTabsFrom({ portalPanes: [{ name: 'B', url: 'https://b.example/' }] }).map((p) => p.url), ['https://b.example/'], '0.6.2 설정 이어 쓰기');
+  const tabs = [
+    { kind: 'erp', url: 'https://erp.example/' },
+    { kind: 'web', url: 'https://m.naver.com/news' },
+    { kind: 'web', url: 'https://www.google.com/search?q=x' },
+  ];
+  assert.equal(ST.findTabFor(tabs, 'https://www.google.com/'), tabs[2]);
+  assert.equal(ST.findTabFor(tabs, 'https://www.naver.com/'), tabs[1]);
+  assert.equal(ST.findTabFor(tabs, 'https://www.daum.net/'), null);
 });

@@ -22,22 +22,25 @@
       </form>
       <button id="star" class="icon star" title="이 페이지 북마크 (ERP 로그인 뒤)" disabled>☆</button>
       <button id="bookmarks" class="ghost" title="내 북마크, 가져오기·내보내기, 비밀번호 보관함">북마크 ▾</button>
+      <button id="vault-quick" class="ghost" title="보관함: 이 사이트 아이디·비밀번호 채우기, 없으면 직접 추가 (ERP 로그인 뒤)">🔑 보관함</button>
       <span id="erp-who" class="who" title="ERP에 로그인한 사람과 지금 고른 회사"></span>
-      <button id="portal-toggle" class="ghost" title="오른쪽에 구글(위)과 네이버(아래)를 함께 띄우기·숨기기">구글·네이버</button>
+      <button id="start-tabs" class="ghost" title="구글·네이버를 새 탭으로 열기(이미 있으면 그 탭으로). 오른쪽 단추로 누르면 시작할 때 열지 정해요">구글·네이버</button>
       <button id="guard-btn" class="ghost" title="자리 비움·다시 로그인 때 로그인 상태를 지키는 방법 (Ctrl+Shift+L 지금 잠그기)">🔒 보호</button>
       <button id="chrome" class="ghost" title="지금 페이지를 크롬으로 열기 (은행·홈택스처럼 보안 프로그램이 필요한 곳)">크롬으로</button>
       <button id="logout" class="ghost" title="이 브라우저에 저장된 ERP 로그인 정보 지우기">ERP 로그아웃</button>
       <button id="toggle-sidebar" class="ai-toggle" title="AI 옆 창 (Ctrl+Shift+A)">✦ AI</button>
     </div>
+    <!-- 탭 위 북마크 줄(0.6.3): 가져온 북마크바와 맨 위 북마크·폴더 -->
+    <div id="bmbar">
+      <div id="bmbar-items"></div>
+      <button id="bmbar-more" class="bm" hidden title="줄에 다 못 보인 북마크">»</button>
+      <span class="bm-gap"></span>
+      <button id="bmbar-import" class="bm tool" title="크롬·엣지·웨일 북마크나 HTML 파일 가져오기">가져오기</button>
+      <button id="bmbar-manage" class="bm tool" title="북마크 관리(고치기·옮기기·지우기)">관리</button>
+    </div>
   </header>
 
   <div id="infobar" hidden></div>
-
-  <!-- 오른쪽 구글·네이버 창의 머리 줄(웹 화면은 메인 프로세스가 그 아래에 놓음) -->
-  <div id="portal" hidden>
-    <div class="phead" data-pane="0"><b class="pname"></b><span class="ptitle"></span><button data-act="back" title="뒤로">←</button><button data-act="home" title="첫 화면">⌂</button><button data-act="reload" title="새로고침">⟳</button><button data-act="tab" title="지금 화면을 일반 탭으로 열기">탭으로</button></div>
-    <div class="phead second" data-pane="1"><b class="pname"></b><span class="ptitle"></span><button data-act="back" title="뒤로">←</button><button data-act="home" title="첫 화면">⌂</button><button data-act="reload" title="새로고침">⟳</button><button data-act="tab" title="지금 화면을 일반 탭으로 열기">탭으로</button></div>
-  </div>
 
   <!-- 화면 잠금 -->
   <div id="lock" hidden>

@@ -394,7 +394,64 @@ function mergeImported(tree, imported, { title } = {}) {
   return { added, dup, folderId: added ? copy.id : null };
 }
 
+// 다른 브라우저의 '북마크바'(즐겨찾기 모음) 폴더 이름
+const BAR_RE = /^(북마크\s*바|북마크\s*표시줄|bookmarks\s*(bar|toolbar)|즐겨찾기\s*(모음|표시줄)|favorites\s*bar)$/i;
+
+// 가져온 폴더 안에서 북마크바 폴더를 찾는다(맨 위 또는 한 단계 아래).
+function findBarFolder(imported) {
+  for (const c of imported.children || []) if (c.type === 'folder' && BAR_RE.test(c.title)) return { parent: imported, node: c };
+  for (const c of imported.children || []) {
+    if (c.type !== 'folder') continue;
+    for (const d of c.children || []) if (d.type === 'folder' && BAR_RE.test(d.title)) return { parent: c, node: d };
+  }
+  return null;
+}
+
+// 가져오기(0.6.3): 북마크바에 있던 것은 탭 위 북마크 줄(나무의 맨 위)로, 나머지는 날짜 폴더로.
+function mergeImportedWithBar(tree, imported, { title } = {}) {
+  const copy = sanitizeTree({ root: { children: [imported] } }).root.children[0] || folder(title || '가져온 북마크');
+  const hit = findBarFolder(copy);
+  let barAdded = 0;
+  let barDup = 0;
+  if (hit) {
+    hit.parent.children = hit.parent.children.filter((c) => c !== hit.node);
+    const have = new Set();
+    walk(tree.root, (n) => {
+      if (n.type === 'url') have.add(n.url);
+    });
+    const keep = (f) => {
+      f.children = f.children.filter((c) => {
+        if (c.type === 'folder') {
+          keep(c);
+          return c.children.length > 0;
+        }
+        if (have.has(c.url)) {
+          barDup++;
+          return false;
+        }
+        have.add(c.url);
+        barAdded++;
+        return true;
+      });
+    };
+    keep(hit.node);
+    if (count(tree.root).urls + barAdded > MAX_ITEMS) throw new Error('북마크가 너무 많아요');
+    tree.root.children.push(...hit.node.children);
+  }
+  const rest = mergeImported(tree, copy, { title });
+  return { added: rest.added + barAdded, dup: rest.dup + barDup, bar: barAdded, folderId: rest.folderId };
+}
+
+// 탭 위 북마크 줄에 놓을 것: 나무 맨 위의 북마크와 폴더
+function barItems(tree, max = 200) {
+  return (tree.root.children || []).slice(0, max).map((n) => ({ id: n.id, type: n.type, title: n.title, url: n.type === 'url' ? n.url : null, count: n.type === 'folder' ? count(n).urls : 0 }));
+}
+
 module.exports = {
+  BAR_RE,
+  findBarFolder,
+  mergeImportedWithBar,
+  barItems,
   emptyTree,
   sanitizeTree,
   cleanUrl,
