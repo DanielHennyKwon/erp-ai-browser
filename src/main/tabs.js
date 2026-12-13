@@ -23,6 +23,14 @@ class TabManager {
     this.contentBounds = { x: 0, y: 0, width: 800, height: 600 };
     this.agentTabId = null; // AI가 일하고 있는 탭(탭 줄에 표시)
     this.lockMode = 'none'; // 화면 잠금(guard-service)
+    // 화면 2분할(0.7.0): 왼쪽 ERP, 오른쪽 일반 탭(웹만). ratio = 왼쪽 너비 비율
+    this.split = false;
+    this.splitRatio = 0.5;
+    this.rightId = null;
+  }
+
+  static get SPLIT_GAP() {
+    return 6;
   }
 
   // ---------- 만들기·닫기 ----------
@@ -86,12 +94,51 @@ class TabManager {
     }
     tab.view.webContents.close();
     if (this.onClosed) this.onClosed(id);
+    if (this.rightId === id) this.rightId = this._lastWebId();
     if (this.activeId === id) {
-      const next = this.order[Math.max(0, idx - 1)];
+      const next = this.split ? this.rightId || this.erpId : this.order[Math.max(0, idx - 1)];
       this.activeId = null;
       if (next) this.activate(next);
-    }
+      else this._apply();
+    } else this._apply();
     this._emit();
+  }
+
+  // 가장 오른쪽(최근) 일반 탭
+  _lastWebId() {
+    for (let i = this.order.length - 1; i >= 0; i--) {
+      const t = this.tabs.get(this.order[i]);
+      if (t && t.kind === 'web') return t.id;
+    }
+    return null;
+  }
+
+  // ---------- 떼어 내기(0.7.0): 일반 탭을 다른 창으로 옮긴다. 웹 내용(로그인·입력)은 그대로 ----------
+  detach(id) {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.kind !== 'web') return null;
+    const idx = this.order.indexOf(id);
+    this.order.splice(idx, 1);
+    this.tabs.delete(id);
+    if (this.window.contentView.children.includes(tab.view)) this.window.contentView.removeChildView(tab.view);
+    tab.detached = true;
+    if (this.rightId === id) this.rightId = this._lastWebId();
+    if (this.activeId === id) {
+      this.activeId = null;
+      const next = this.split ? this.rightId || this.erpId : this.order[Math.max(0, idx - 1)];
+      if (next) this.activate(next);
+    } else this._apply();
+    this._emit();
+    return tab;
+  }
+
+  // 떼어 낸 탭을 다시 이 창으로
+  adopt(tab) {
+    if (!tab || tab.kind !== 'web' || this.tabs.has(tab.id)) return;
+    tab.detached = false;
+    this.tabs.set(tab.id, tab);
+    this.order.push(tab.id);
+    this.activate(tab.id);
   }
 
   // ---------- 화면 배치 ----------
@@ -106,33 +153,81 @@ class TabManager {
       return;
     }
     if (this.lockMode === 'erp' && tab.kind !== 'erp') return;
-    const prev = this.tabs.get(this.activeId);
-    if (prev && prev !== tab && this.window.contentView.children.includes(prev.view)) {
-      this.window.contentView.removeChildView(prev.view);
-    }
     this.activeId = id;
-    this.window.contentView.addChildView(tab.view);
-    tab.view.setBounds(this.contentBounds);
+    if (this.split && tab.kind === 'web') this.rightId = id;
+    this._apply();
     tab.view.webContents.focus();
     this._emit();
+  }
+
+  // 지금 보여야 할 탭과 그 자리. 2분할이면 왼쪽 ERP + 오른쪽 일반 탭
+  layoutPlan() {
+    const b = this.contentBounds;
+    if (this.lockMode === 'all') return [];
+    if (this.lockMode === 'erp') return this.erpId ? [{ id: this.erpId, bounds: b }] : [];
+    if (this.split && this.erpId) {
+      const gap = TabManager.SPLIT_GAP;
+      const leftW = Math.max(200, Math.min(b.width - 200 - gap, Math.round(b.width * this.splitRatio)));
+      const plan = [{ id: this.erpId, bounds: { x: b.x, y: b.y, width: leftW, height: b.height } }];
+      if (this.rightId && this.tabs.has(this.rightId)) {
+        plan.push({ id: this.rightId, bounds: { x: b.x + leftW + gap, y: b.y, width: Math.max(100, b.width - leftW - gap), height: b.height } });
+      }
+      return plan;
+    }
+    return this.activeId && this.tabs.has(this.activeId) ? [{ id: this.activeId, bounds: b }] : [];
+  }
+
+  // 왼쪽·오른쪽 사이 칸(셸이 끌기 손잡이를 그림). 2분할이 아니면 null
+  splitInfo() {
+    if (!this.split || this.lockMode !== 'none') return null;
+    const plan = this.layoutPlan();
+    const left = plan[0];
+    if (!left) return null;
+    const b = this.contentBounds;
+    return { x: left.bounds.x + left.bounds.width, y: left.bounds.y, width: TabManager.SPLIT_GAP, height: left.bounds.height, hasRight: plan.length > 1, ratio: this.splitRatio, contentX: b.x, contentWidth: b.width };
+  }
+
+  _apply() {
+    const plan = this.layoutPlan();
+    const want = new Set(plan.map((p) => p.id));
+    for (const t of this.tabs.values()) {
+      if (!want.has(t.id) && this.window.contentView.children.includes(t.view)) this.window.contentView.removeChildView(t.view);
+    }
+    for (const p of plan) {
+      const t = this.tabs.get(p.id);
+      if (!t) continue;
+      if (!this.window.contentView.children.includes(t.view)) this.window.contentView.addChildView(t.view);
+      t.view.setBounds(p.bounds);
+    }
+    if (this.onLayout) this.onLayout(this.splitInfo());
+  }
+
+  // 2분할 켜기·끄기. 오른쪽에 둘 일반 탭이 없으면 rightId는 비워 두고(main이 새 탭을 연다) false를 돌려준다
+  setSplit(on) {
+    this.split = !!on;
+    if (this.split) {
+      const cur = this.active();
+      this.rightId = cur && cur.kind === 'web' ? cur.id : this.rightId && this.tabs.has(this.rightId) ? this.rightId : this._lastWebId();
+    }
+    this._apply();
+    this._emit();
+    return !this.split || !!this.rightId;
+  }
+
+  setSplitRatio(r) {
+    const n = Number(r);
+    if (!Number.isFinite(n)) return;
+    this.splitRatio = Math.min(0.8, Math.max(0.2, n));
+    this._apply();
   }
 
   // 화면 잠금: 'none' | 'all' | 'erp'
   setLockMode(mode) {
     this.lockMode = ['all', 'erp'].includes(mode) ? mode : 'none';
-    const cur = this.tabs.get(this.activeId);
-    if (cur && this.window.contentView.children.includes(cur.view)) this.window.contentView.removeChildView(cur.view);
-    if (this.lockMode === 'all') {
-      this._emit();
-      return;
-    }
-    const show = this.lockMode === 'erp' ? this.erp() : cur;
-    if (show) {
-      this.activeId = show.id;
-      this.window.contentView.addChildView(show.view);
-      show.view.setBounds(this.contentBounds);
-      show.view.webContents.focus();
-    }
+    if (this.lockMode === 'erp' && this.erpId) this.activeId = this.erpId;
+    this._apply();
+    const cur = this.lockMode === 'all' ? null : this.active();
+    if (cur) cur.view.webContents.focus();
     this._emit();
   }
 
@@ -146,8 +241,7 @@ class TabManager {
 
   setContentBounds(bounds) {
     this.contentBounds = bounds;
-    const tab = this.tabs.get(this.activeId);
-    if (tab) tab.view.setBounds(bounds);
+    this._apply();
   }
 
   active() {
@@ -212,7 +306,7 @@ class TabManager {
         setImmediate(() => {
           if (!this.tabs.has(tab.id)) return;
           if (isErpAppUrl(url, config)) this.open(url, { fromKind: tab.kind });
-          else this.createWebTab(url, { activate: this.activeId === tab.id, openerId: tab.id });
+          else this.createWebTab(url, { activate: this.activeId === tab.id || (this.split && this.rightId === tab.id), openerId: tab.id });
         });
       }
       return { action: 'deny' };
@@ -260,6 +354,8 @@ class TabManager {
   snapshot() {
     return {
       activeId: this.activeId,
+      split: this.split,
+      rightId: this.split ? this.rightId : null,
       tabs: this.order.map((id) => {
         const t = this.tabs.get(id);
         const wc = t.view.webContents;

@@ -28,6 +28,7 @@
       <button id="chrome" class="ghost" title="지금 페이지를 크롬으로 열기 (은행·홈택스처럼 보안 프로그램이 필요한 곳)">크롬으로</button>
       <button id="logout" class="ghost" title="이 브라우저에 저장된 ERP 로그인 정보 지우기">ERP 로그아웃</button>
       <span id="ai-quota" class="quota" hidden title="이번 달 ERP AI 남은 사용량(회사별 한도). 회사가 연결한 내 AI 계정이나 운영자 계정으로 쓰면 보이지 않아요"></span>
+      <button id="split-btn" class="ghost" title="화면 2분할: 왼쪽 ERP, 오른쪽 일반 탭(웹만) (Ctrl+Shift+D). 탭을 창 밖으로 끌면 새 창으로 떼어 낼 수 있어요">◫ 2분할</button>
       <button id="toggle-sidebar" class="ai-toggle" title="AI 옆 창 (Ctrl+Shift+A)">✦ AI</button>
     </div>
     <!-- 북마크 줄(0.6.3, 0.6.6): 주소 줄 바로 아래 왼쪽 끝부터 오른쪽 끝까지 한 줄. 북마크·폴더는 여기 한 곳에만 -->
@@ -40,6 +41,9 @@
   </header>
 
   <div id="infobar" hidden></div>
+
+  <!-- 2분할 가운데 줄(0.7.0): 끌어서 너비 바꾸기, 두 번 누르면 반반 -->
+  <div id="split-handle" hidden title="끌어서 왼쪽·오른쪽 너비를 바꿔요. 두 번 누르면 반반"></div>
 
   <!-- 화면 잠금 -->
   <div id="lock" hidden>
@@ -66,6 +70,29 @@
     <div class="side-head">
       <div class="brand"><span class="spark">✦</span><strong>AI 도우미</strong></div>
       <span id="ai-status"></span>
+    </div>
+    <!-- 어떤 AI로 물을지(0.7.0): ERP 연결 AI(서버 경유) 또는 내 ChatGPT 구독(이 PC에서 OpenAI로 바로) -->
+    <div id="ai-source" class="ai-source">
+      <label for="ai-source-sel">AI</label>
+      <select id="ai-source-sel">
+        <option value="erp">ERP 연결 AI</option>
+        <option value="chatgpt">내 ChatGPT 구독</option>
+      </select>
+      <span id="cg-inuse" class="cg-inuse" hidden>Using ChatGPT plan · <button id="cg-usage" class="link">Manage usage</button></span>
+    </div>
+    <div id="cg-panel" class="cg-panel" hidden>
+      <div id="cg-off">
+        <button id="cg-connect" class="cg-btn">Continue with ChatGPT</button>
+        <p class="cg-note">쓰고 계신 ChatGPT 구독(Plus·Pro)으로 AI 옆 창을 씁니다. OpenRouter 크레딧이 필요 없어요. 로그인은 OpenAI 창에서 직접 하시고, 이 앱은 비밀번호를 보지 않아요.</p>
+        <p class="cg-note">연결 정보는 이 PC에만, ERP 사용자별로 암호화해 둡니다. 질문은 이 PC에서 OpenAI로 바로 가고 ERP 서버를 거치지 않아요. Business·Enterprise 구독은 OpenAI가 막아 두어 안 돼요.</p>
+        <button id="cg-cancel" class="link" hidden>연결 취소</button>
+      </div>
+      <div id="cg-on" hidden>
+        <p class="cg-who" id="cg-who"></p>
+        <label class="cg-model">모델 <select id="cg-model"></select></label>
+        <div class="cg-row"><button id="cg-usage2" class="link">ChatGPT 사용량 관리</button><button id="cg-disconnect" class="link danger">연결 끊기</button></div>
+      </div>
+      <p class="cg-msg" id="cg-msg"></p>
     </div>
     <div class="seg" role="tablist">
       <button id="seg-ask" class="on" role="tab">물어보기</button>

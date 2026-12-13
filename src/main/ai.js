@@ -7,7 +7,7 @@ const { readErpSession } = require('./erp-session');
 const { GRID_READ } = require('./agent');
 const { maskRrn } = require('./erp-guide');
 
-const CLIENT = 'erp-ai-browser/0.6.6';
+const CLIENT = 'erp-ai-browser/0.7.0';
 
 // 탭의 글을 읽는다. 사용자가 사이드패널에서 버튼을 누를 때만 불린다.
 // rootSelector가 있으면 그 부분만 읽는다(ERP는 메뉴를 빼고 본문 '#root .main'만).
