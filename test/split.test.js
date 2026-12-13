@@ -107,3 +107,28 @@ test('떼어 내기·돌려보내기: 웹 내용은 그대로, ERP 탭은 안 �
   assert.ok(children.includes(web.view));
   assert.strictEqual(tm.snapshot().tabs.length, 2);
 });
+
+test('2분할: 왼쪽 ERP 접기·펴기(0.7.2)', () => {
+  const { tm, children } = make();
+  const erp = tm.createErpTab();
+  tm.activate(erp.id);
+  const web = tm.createWebTab('https://example.com/');
+  tm.setSplit(true);
+  assert.strictEqual(tm.setErpShrunk(true), true);
+  assert.ok(!children.includes(erp.view));
+  assert.deepStrictEqual(web.view.bounds, { x: 30, y: 100, width: 970, height: 600 });
+  const info = tm.splitInfo();
+  assert.strictEqual(info.shrunk, true);
+  assert.strictEqual(info.width, 30);
+  assert.strictEqual(tm.snapshot().erpShrunk, true);
+  // ERP 탭을 누르면 다시 펴짐
+  tm.activate(erp.id);
+  assert.strictEqual(tm.erpShrunk, false);
+  assert.ok(children.includes(erp.view));
+  // 2분할을 끄면 접힘도 풀림
+  tm.setErpShrunk(true);
+  tm.setSplit(false);
+  assert.strictEqual(tm.erpShrunk, false);
+  // 2분할이 아니면 접지 않음
+  assert.strictEqual(tm.setErpShrunk(true), false);
+});

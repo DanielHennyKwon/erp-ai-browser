@@ -291,3 +291,7 @@ body.lock-erp #lock .lock-bar { background: #7c2d12; }
 .link.danger { color: #c0392b; }
 .ai-source[hidden], .cg-panel[hidden], .cg-inuse[hidden] { display: none; }
 .ai-note { margin: 4px 14px 0; font-size: 11.5px; color: #6b7280; line-height: 1.4; }
+#split-shrink[hidden], #erp-strip[hidden] { display: none; }
+#erp-strip { position: fixed; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 0; border: 0; border-right: 1px solid #d9dce6; background: #f2f0ff; color: #4b3bd6; font: 600 12px/1.2 inherit; cursor: pointer; }
+#erp-strip span { writing-mode: vertical-rl; letter-spacing: 2px; }
+#erp-strip:hover { background: #e4e0ff; }

@@ -28,6 +28,7 @@
       <button id="chrome" class="ghost" title="지금 페이지를 크롬으로 열기 (은행·홈택스처럼 보안 프로그램이 필요한 곳)">크롬으로</button>
       <button id="logout" class="ghost" title="이 브라우저에 저장된 ERP 로그인 정보 지우기">ERP 로그아웃</button>
       <span id="ai-quota" class="quota" hidden title="이번 달 ERP AI 남은 사용량(회사별 한도). 회사가 연결한 내 AI 계정이나 운영자 계정으로 쓰면 보이지 않아요"></span>
+      <button id="split-shrink" class="ghost" hidden title="왼쪽 ERP를 좁은 띠로 접어 오른쪽 웹을 넓게 봐요. 다시 누르거나 띠를 누르면 펴져요">◂ ERP 접기</button>
       <button id="split-btn" class="ghost" title="화면 2분할: 왼쪽 ERP, 오른쪽 일반 탭(웹만) (Ctrl+Shift+D). 탭을 창 밖으로 끌면 새 창으로 떼어 낼 수 있어요">◫ 2분할</button>
       <button id="toggle-sidebar" class="ai-toggle" title="AI 옆 창 (Ctrl+Shift+A)">✦ AI</button>
     </div>
@@ -44,6 +45,8 @@
 
   <!-- 2분할 가운데 줄(0.7.0): 끌어서 너비 바꾸기, 두 번 누르면 반반 -->
   <div id="split-handle" hidden title="끌어서 왼쪽·오른쪽 너비를 바꿔요. 두 번 누르면 반반"></div>
+  <!-- 0.7.2: 왼쪽 ERP를 접었을 때의 띠. 누르면 다시 펴짐 -->
+  <button id="erp-strip" hidden title="ERP 다시 펴기">▸<span>ERP</span></button>
 
   <!-- 화면 잠금 -->
   <div id="lock" hidden>

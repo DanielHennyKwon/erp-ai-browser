@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('browserApi', {
   guardClearWeb: () => ipcRenderer.invoke('guard:clear-web'),
   splitToggle: () => ipcRenderer.send('split:toggle'),
   splitRatio: (r) => ipcRenderer.send('split:ratio', Number(r) || 0.5),
+  splitShrink: (v) => ipcRenderer.send('split:shrink', typeof v === 'boolean' ? v : null),
   tabDragEnd: (id) => ipcRenderer.send('tab:dragend', Number(id) || 0),
   tabMenu: (id, x, y) => ipcRenderer.send('tab:menu', { id: Number(id) || 0, x: Number(x) || 0, y: Number(y) || 0 }),
   chatgptState: () => ipcRenderer.invoke('chatgpt:state'),
