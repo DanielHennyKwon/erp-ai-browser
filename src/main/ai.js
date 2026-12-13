@@ -7,7 +7,7 @@ const { readErpSession } = require('./erp-session');
 const { GRID_READ } = require('./agent');
 const { maskRrn } = require('./erp-guide');
 
-const CLIENT = 'erp-ai-browser/0.6.5';
+const CLIENT = 'erp-ai-browser/0.6.6';
 
 // 탭의 글을 읽는다. 사용자가 사이드패널에서 버튼을 누를 때만 불린다.
 // rootSelector가 있으면 그 부분만 읽는다(ERP는 메뉴를 빼고 본문 '#root .main'만).
@@ -81,14 +81,44 @@ async function askAI(config, request, erpWebContents, companyId) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      return { ok: false, message: errorMessage(res.status, data), code: data.code || null, sent };
+      return { ok: false, message: errorMessage(res.status, data), code: data.code || null, quota: normQuota(data.quota), sent };
     }
-    return { ok: true, answer: String(data.answer || ''), sent };
+    return { ok: true, answer: String(data.answer || ''), quota: normQuota(data.quota), sent };
   } catch (err) {
     const aborted = err && err.name === 'AbortError';
     return { ok: false, message: aborted ? 'AI 서버가 60초 안에 답하지 않았습니다.' : `연결 실패: ${err.message || err}`, sent };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// 회사별 ERP AI 한도(0.6.6): 서버가 알려 준 이번 달 사용량. show가 false면(내 AI 계정·운영자) 화면에 안 보인다.
+function normQuota(q) {
+  if (!q || typeof q !== 'object') return null;
+  const n = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
+  return { show: !!q.show, limit: n(q.limit), used: n(q.used), remaining: n(q.remaining), month: String(q.month || '').slice(0, 7), over: !!q.over };
+}
+
+// 남은 사용량만 묻는다(AI를 부르지 않음, 기록도 남지 않음)
+async function askQuota(config, erpWebContents, companyId) {
+  if (!config.aiEndpoint) return null;
+  const session = await readErpSession(erpWebContents);
+  const token = session && session.loggedIn ? session.accessToken : null;
+  if (!token) return null;
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+  const apikey = config.erpPublishableKey || config.aiApiKeyHeader;
+  if (apikey) headers.apikey = apikey;
+  try {
+    const res = await fetch(config.aiEndpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ mode: 'quota', company_id: companyId || session.company || null, client: CLIENT }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await res.json().catch(() => ({}));
+    return res.ok ? normQuota(data.quota) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -100,4 +130,4 @@ function errorMessage(status, data) {
   return `서버 오류 (${status})`;
 }
 
-module.exports = { readPageText, askAI, errorMessage, CLIENT };
+module.exports = { readPageText, askAI, askQuota, normQuota, errorMessage, CLIENT };

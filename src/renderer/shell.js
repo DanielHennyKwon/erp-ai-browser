@@ -124,6 +124,17 @@ function toast(text) {
 api.onToast(toast);
 
 // ERP 로그인 상태: 회사 이름·사용자 이름 (토큰은 셸로 오지 않는다)
+// 회사별 ERP AI 남은 사용량(0.6.6). 내 AI 계정이나 운영자 계정으로 쓰면 서버가 show:false를 보내 숨긴다.
+const won = (n) => Math.round(n).toLocaleString('ko-KR');
+api.onAiQuota((q) => {
+  const el = $('ai-quota');
+  if (!q || !q.show) { el.hidden = true; return; }
+  el.hidden = false;
+  el.classList.toggle('over', !!q.over || q.remaining <= 0);
+  el.classList.toggle('low', !q.over && q.remaining > 0 && q.remaining < q.limit * 0.2);
+  el.textContent = q.remaining > 0 ? `AI 남은 ${won(q.remaining)}원` : 'AI 이번 달 한도 다 씀';
+  el.title = `${q.month ? q.month.replace('-', '년 ') + '월 ' : '이번 달 '}ERP AI 사용 ${won(q.used)}원 / 한도 ${won(q.limit)}원. 한도를 넘으면 다음 달 1일까지 AI가 멈춰요(내 AI 계정을 연결하면 한도 없이 씀).`;
+});
 api.onErpSession((info) => {
   const el = $('erp-who');
   el.className = 'who ' + (info.state || '');
@@ -787,11 +798,6 @@ $('star').addEventListener('click', async () => {
   const r = await api.bookmarkToggle();
   if (r && r.message) toast(r.message);
 });
-$('bookmarks').addEventListener('click', (e) => {
-  const r = e.currentTarget.getBoundingClientRect();
-  api.bookmarkMenu(r.left, r.bottom);
-});
-
 // ---------- 알림 줄: 비밀번호 저장할까요? / 저장된 로그인 채우기 ----------
 // 셸에는 비밀번호가 오지 않는다(사이트·아이디만).
 function ibButton(label, cls, onClick) {
@@ -909,13 +915,11 @@ function renderBmBar() {
   } else if (!bmBar.items.length) {
     const s = document.createElement('span');
     s.className = 'bm-note';
-    s.textContent = '아직 북마크가 없어요. ☆을 누르거나 [가져오기]로 다른 브라우저 북마크를 가져와 보세요.';
+    s.textContent = '아직 북마크가 없어요. ☆을 누르거나 오른쪽 [북마크 ▾ → 가져오기]로 다른 브라우저 북마크를 가져와 보세요.';
     box.append(s);
   } else {
     for (const it of bmBar.items) box.append(bmButton(it));
   }
-  $('bmbar-import').disabled = !bmBar.ready;
-  $('bmbar-manage').disabled = !bmBar.ready;
   requestAnimationFrame(fitBmBar);
 }
 api.onBookmarkBar((st) => {
@@ -927,11 +931,10 @@ $('bmbar-more').addEventListener('click', (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   api.barFolder('overflow', r.left, r.bottom, Number(e.currentTarget.dataset.from) || 0);
 });
-$('bmbar-import').addEventListener('click', (e) => {
+$('bmbar-tools').addEventListener('click', (e) => {
   const r = e.currentTarget.getBoundingClientRect();
-  api.barImport(r.left, r.bottom);
+  api.bookmarkMenu(r.left, r.bottom); // 관리·가져오기·내보내기·보관함 (북마크 목록은 줄에만 보임, 0.6.6)
 });
-$('bmbar-manage').addEventListener('click', () => api.openVault('bookmarks'));
 renderBmBar();
 
 // ---------- 로그인 상태 보호 ----------

@@ -66,4 +66,5 @@ contextBridge.exposeInMainWorld('browserApi', {
   onToast: listen('toast'),
   onFocusAddress: listen('focus-address'),
   onErpSession: listen('erp-session'),
+  onAiQuota: listen('ai-quota'),
 });
