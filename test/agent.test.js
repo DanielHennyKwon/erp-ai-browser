@@ -56,8 +56,14 @@ test('비밀 칸에는 입력하지 않음', () => {
 
 test('언제 묻는가', () => {
   assert.equal(A.needsApproval('risky', { type: 'click' }, true), true);
-  assert.equal(A.needsApproval('erp', { type: 'click' }, true), true);
-  assert.equal(A.needsApproval('input', { type: 'type' }, true), true);
+  assert.equal(A.needsApproval('erp', { type: 'click' }, true, { tag: 'button', type: '' }), true, 'ERP 단추는 저장될 수 있어 늘 물음');
+  assert.equal(A.needsApproval('erp', { type: 'click' }, true, { tag: 'a', href: 'https://erp.example/#/tax' }), false, 'ERP 메뉴 링크는 자동');
+  assert.equal(A.needsApproval('erp', { type: 'click' }, true, { tag: 'input', type: 'checkbox' }), false, '체크 칸은 되돌릴 수 있어 자동');
+  assert.equal(A.needsApproval('erp', { type: 'type', text: 'x' }, true), false, 'ERP 칸 입력은 값을 되돌릴 수 있어 자동');
+  assert.equal(A.needsApproval('erp', { type: 'type', text: 'x', enter: true }, true), true, 'ERP에서 입력 후 Enter는 물음');
+  assert.equal(A.needsApproval('erp', { type: 'enter' }, true), true);
+  assert.equal(A.needsApproval('input', { type: 'type' }, true), false, '일반 탭 입력은 자동(되돌리기 기록)');
+  assert.equal(A.needsApproval('input', { type: 'type' }, false), true, '자동을 끄면 물음');
   assert.equal(A.needsApproval('safe', { type: 'click' }, false), true, '기본은 단계마다 확인');
   assert.equal(A.needsApproval('safe', { type: 'click' }, true), false, '안전한 단계는 묻지 않기');
   assert.equal(A.needsApproval('safe', { type: 'scroll' }, false), false);
@@ -147,4 +153,16 @@ test('질문에 홈택스 안내·마감 규칙이 들어가고 한도 안', () 
   assert.match(q, /사용자가 직접/);
   const big = A.buildQuestion({ goal: '가'.repeat(5000), history: Array(30).fill('나'.repeat(300)), tabKind: 'web', stepNo: 3, note: '다'.repeat(900), site: 'wetax', guide: '라'.repeat(3000) });
   assert.ok(big.length <= 4000);
+});
+
+test('되돌리기 종류', () => {
+  assert.equal(A.undoKind({ type: 'type', text: 'a' }), 'value');
+  assert.equal(A.undoKind({ type: 'select', option: 'b' }), 'value');
+  assert.equal(A.undoKind({ type: 'type', text: 'a', enter: true }), 'nav');
+  assert.equal(A.undoKind({ type: 'click' }, { tag: 'input', type: 'radio' }), 'check');
+  assert.equal(A.undoKind({ type: 'click' }, { tag: 'button' }), 'nav');
+  assert.equal(A.undoKind({ type: 'navigate', url: 'https://a/' }), 'nav');
+  assert.equal(A.undoKind({ type: 'scroll' }), null);
+  assert.equal(A.UNDO_MAX, 10);
+  assert.match(A.restoreScript({ path: '#q', value: '옛 값', kind: 'value' }), /옛 값/);
 });

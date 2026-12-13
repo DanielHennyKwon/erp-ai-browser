@@ -149,13 +149,23 @@ function createWindow() {
     win = null;
   });
 
-  shellView.webContents.once('did-finish-load', () => {
+  shellView.webContents.once('did-finish-load', async () => {
     sendToShell('init', { sidebarOpen, aiConnected: !!config.aiEndpoint, erpUrl: config.erpUrl });
+    // 앞 사람이 남긴 ERP 로그인을 지우고 시작(보호 설정 '브라우저를 켤 때 ERP 로그인 지우기', 기본 켬)
+    const fresh = startFreshOn();
+    if (fresh) {
+      try {
+        await session.fromPartition(ERP_PARTITION).clearStorageData();
+      } catch {
+        /* 지우지 못하면 그대로 시작 */
+      }
+    }
     const erp = tabs.createErpTab();
     tabs.activate(erp.id);
     startErpWatcher(erp);
     startGuard();
     if (startTabsOn()) openStartTabs({ activate: false }); // ERP 화면은 그대로 두고 옆에 탭으로
+    if (fresh) sendToShell('toast', '앞 사람이 남긴 ERP 로그인을 지웠어요. ERP에 로그인해 주세요.');
     layout();
   });
   layout();
@@ -167,7 +177,7 @@ function startErpWatcher(erpTab) {
     config,
     getErpWebContents: () => tabs.erp()?.view.webContents || null,
     onChange: (info) => {
-      sendToShell('erp-session', { state: info.state, label: info.label });
+      sendToShell('erp-session', { state: info.state, label: info.label, confirmed: !!(erpWatcher && erpWatcher.confirmedUserId()) });
       if (info.note) sendToShell('toast', info.note);
       // 서버가 로그인을 확인해 준 사람의 보관함만 연다. 로그아웃·다른 사람이면 닫는다.
       if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
@@ -195,6 +205,20 @@ function layout() {
   const side = sidebarOpen ? SIDEBAR_WIDTH : 0;
   const top = TOP_HEIGHT + (vaultUi ? vaultUi.barHeight() : 0); // 알림 줄(비밀번호 저장·채우기)이 뜨면 그만큼 내림
   tabs.setContentBounds({ x: 0, y: top, width: Math.max(100, width - side), height: Math.max(100, height - top) });
+}
+
+// 보호 설정 파일(guard.json)에서 '브라우저를 켤 때 ERP 로그인 지우기'를 읽는다(보호 서비스가 뜨기 전이라 직접 읽음).
+function startFreshOn() {
+  try {
+    return G.normalizeSettings(JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'guard.json'), 'utf8'))).startFresh;
+  } catch {
+    return G.normalizeSettings({}).startFresh;
+  }
+}
+
+// 서버가 확인한 ERP 로그인인지(양도·상속·증여 메뉴처럼 로그인한 사람에게만 보여 줄 것에 씀)
+function erpConfirmed() {
+  return !!(erpWatcher && erpWatcher.confirmedUserId());
 }
 
 // ---------- 구글·네이버 탭 ----------
@@ -369,6 +393,7 @@ function setupIpc() {
   handle('guard:get', () => guard.view());
   handle('guard:save', (req) => guard.save(String(req?.role || ''), req?.policy || {}));
   handle('guard:reset', (role) => guard.reset(String(role || '')));
+  handle('guard:start-fresh', (v) => guard.setStartFresh(!!v));
   handle('guard:lock', () => {
     guard.lock('직접 잠가서');
     return { ok: true };
@@ -442,23 +467,30 @@ function setupIpc() {
     const t = tabs.active();
     const url = t ? t.view.webContents.getURL() : '';
     const hit = TG.match(t ? t.view.webContents.getTitle() : '');
-    return { taxes: TG.list(), site: TG.taxSiteOf(url), suggest: hit ? (hit.group === 'asset' ? 'asset' : hit.id) : 'asset' };
+    const inErp = erpConfirmed(); // 양도·상속·증여는 ERP 로그인 뒤에만(0.6.4)
+    const taxes = TG.list().filter((x) => inErp || x.id !== 'asset');
+    const suggest = hit ? (hit.group === 'asset' ? (inErp ? 'asset' : null) : hit.id) : inErp ? 'asset' : null;
+    return { taxes, site: TG.taxSiteOf(url), suggest: suggest || (taxes[0] && taxes[0].id) };
   });
   handle('guide:get', (id) => {
     const t = TG.get(String(id || ''));
+    if (t && t.group === 'asset' && !erpConfirmed()) return { ok: false, message: 'ERP에 로그인하면 양도·상속·증여 안내를 볼 수 있어요.' };
     return t ? { ok: true, id: t.id, name: t.name, site: t.site, markdown: TG.toMarkdown(t) } : { ok: false, message: '그 세목 안내가 없어요.' };
   });
   // 양도·상속·증여 통합 메뉴: 세목 → 신고 유형 → 경로·기한·단계·첨부·확인할 것 (이 PC 안 정리본, AI로 보내지 않음)
-  handle('asset:menu', () => AT.menu());
-  handle('asset:view', (req) => AT.view(String(req?.tax || ''), String(req?.type || '')) || null);
+  // 양도·상속·증여 메뉴는 ERP 로그인이 확인된 뒤에만(0.6.4)
+  const assetLocked = () => (erpConfirmed() ? null : { ok: false, locked: true, message: 'ERP에 로그인하면 양도·상속·증여 메뉴를 쓸 수 있어요.' });
+  handle('asset:menu', () => assetLocked() || AT.menu());
+  handle('asset:view', (req) => assetLocked() || AT.view(String(req?.tax || ''), String(req?.type || '')) || null);
   handle('asset:due', (req) => {
+    if (assetLocked()) return assetLocked();
     const r = AT.dueDate(String(req?.tax || ''), String(req?.type || ''), String(req?.date || ''));
     if (!r.ok) return r;
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     return { ...r, daysLeft: AT.daysLeft(r.date, today) };
   });
-  handle('asset:goal', (req) => AT.agentGoal(String(req?.tax || ''), String(req?.type || '')));
+  handle('asset:goal', (req) => (erpConfirmed() ? AT.agentGoal(String(req?.tax || ''), String(req?.type || '')) : ''));
 
   // 홈택스·위택스 첫 화면만 새 탭으로 연다(다른 주소는 받지 않음).
   on('guide:open', (site) => {
@@ -504,6 +536,7 @@ function setupIpc() {
     if (agent) agent.stop();
     return true;
   });
+  handle('agent:undo', async () => (agent ? agent.undo() : { ok: false, message: '되돌릴 단계가 없어요' }));
   handle('agent:auto', (v) => {
     if (agent) agent.setAutoSafe(!!v);
     return true;

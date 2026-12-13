@@ -163,3 +163,9 @@ test('자리 비움 로그아웃은 한 번만', async () => {
   await g.tick();
   assert.equal(log.filter((x) => x === 'clearErp').length, 2, '다시 쓰다가 또 비우면 다시');
 });
+
+test('브라우저를 켤 때 ERP 로그인 지우기(0.6.4): 기본 켬, 저장값 따름', () => {
+  assert.equal(G.normalizeSettings({}).startFresh, true);
+  assert.equal(G.normalizeSettings({ startFresh: false }).startFresh, false);
+  assert.equal(G.normalizeSettings({ startFresh: 'x' }).startFresh, true);
+});

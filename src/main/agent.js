@@ -436,12 +436,83 @@ const NOTE_TEXT = {
   confirm: '바로 앞 단계(되돌리기 어려운 동작)의 확인 창으로 보여요. 누르면 그 동작이 실제로 실행됩니다.',
 };
 
-// 이 단계를 사용자에게 물어야 하는지. autoSafe가 켜져 있으면 일반 탭의 안전한 단계는 바로 실행.
-function needsApproval(risk, action, autoSafe) {
+// 이 단계를 사용자에게 물어야 하는지.
+// auto(0.6.4 '묻지 않고 판단해서 실행'): 되돌릴 수 있는 단계는 묻지 않고 실행하고 되돌리기 기록을 남긴다.
+//  - 늘 묻는 것: 'risky'(저장·삭제·제출·결제·덮어쓰기·확인 창 등), ERP 탭에서 메뉴 링크·체크 칸이 아닌 단추 누르기·Enter
+//    (ERP는 누르는 즉시 서버에 저장될 수 있어 되돌릴 수 없음)
+//  - 실행하지 않는 것: 'blocked'(비밀 칸, 홈택스·위택스 제출·납부·서명·동의)
+//  - 묻지 않는 것: 일반 탭의 입력·고르기·평범한 누르기·이동, ERP 탭의 칸 입력·고르기(값을 되돌릴 수 있음)·메뉴 링크·이동
+// auto가 꺼져 있으면 스크롤·기다리기 말고는 모두 묻는다.
+function needsApproval(risk, action, auto, el = null) {
   if (risk === 'blocked') return false; // 실행하지 않음
-  if (risk === 'risky' || risk === 'erp' || risk === 'input') return true;
+  if (risk === 'risky') return true;
   if (['scroll', 'wait', 'done', 'ask'].includes(action.type)) return false;
-  return !autoSafe;
+  if (!auto) return true;
+  if (risk === 'erp') {
+    if (action.type === 'type' || action.type === 'select') return !!action.enter;
+    if (action.type === 'navigate' || action.type === 'back') return false;
+    if (action.type === 'click') return !(isNavLink(el) || isToggle(el));
+    return true;
+  }
+  return false;
+}
+
+function isToggle(el) {
+  return !!el && el.tag === 'input' && (el.type === 'checkbox' || el.type === 'radio');
+}
+
+// 되돌리기 종류: 'value'(칸 값 되돌림) | 'check'(체크 되돌림) | 'nav'(앞 주소로) | null(되돌릴 것 없음)
+function undoKind(action, el) {
+  if ((action.type === 'type' && !action.enter) || action.type === 'select') return 'value';
+  if (action.type === 'click' && isToggle(el)) return 'check';
+  if (['click', 'enter', 'navigate', 'back'].includes(action.type) || (action.type === 'type' && action.enter)) return 'nav';
+  return null;
+}
+
+const UNDO_MAX = 10;
+
+// 되돌리기용: 실행 전 칸의 값과 다시 찾을 경로(CSS 경로)를 적어 둔다. 비밀 칸은 값을 읽지 않는다.
+function undoInfoScript(id) {
+  return `(() => {
+  const e = document.querySelector('[data-erpai="${Number(id)}"]');
+  if (!e) return null;
+  const path = (() => {
+    if (e.id && document.querySelectorAll('#' + CSS.escape(e.id)).length === 1) return '#' + CSS.escape(e.id);
+    const parts = [];
+    let n = e;
+    while (n && n.nodeType === 1 && n !== document.documentElement && parts.length < 25) {
+      let k = n.tagName.toLowerCase();
+      const p = n.parentElement;
+      if (p) { const same = Array.from(p.children).filter((c) => c.tagName === n.tagName); if (same.length > 1) k += ':nth-of-type(' + (same.indexOf(n) + 1) + ')'; }
+      parts.unshift(k);
+      n = p;
+    }
+    return parts.join(' > ');
+  })();
+  const t = (e.getAttribute('type') || '').toLowerCase();
+  if (t === 'password') return { path, secret: true };
+  return { path, tag: e.tagName.toLowerCase(), type: t, editable: !!e.isContentEditable, value: e.isContentEditable ? String(e.textContent || '').slice(0, 20000) : String(e.value == null ? '' : e.value).slice(0, 20000), checked: !!e.checked };
+})()`;
+}
+
+// 적어 둔 값으로 칸을 되돌린다.
+function restoreScript(info) {
+  const v = JSON.stringify({ path: String(info.path || ''), value: String(info.value ?? ''), checked: !!info.checked, editable: !!info.editable, kind: info.kind === 'check' ? 'check' : 'value' });
+  return `(() => {
+  const a = ${v};
+  let e = null;
+  try { e = document.querySelector(a.path); } catch (_) { e = null; }
+  if (!e) return { ok: false, error: '되돌릴 칸을 화면에서 찾지 못했어요(화면이 바뀌었을 수 있어요)' };
+  if ((e.getAttribute('type') || '').toLowerCase() === 'password') return { ok: false, error: '비밀 칸은 되돌리지 않아요' };
+  const fire = (t) => e.dispatchEvent(new Event(t, { bubbles: true }));
+  if (a.kind === 'check') { if (!!e.checked !== a.checked) e.click(); return { ok: true }; }
+  if (a.editable) { e.textContent = a.value; fire('input'); return { ok: true }; }
+  const proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : e.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  const d = Object.getOwnPropertyDescriptor(proto, 'value');
+  if (d && d.set) d.set.call(e, a.value); else e.value = a.value;
+  fire('input'); fire('change');
+  return { ok: true };
+})()`;
 }
 
 // 사람에게 보여 줄 단계 설명
@@ -488,5 +559,10 @@ module.exports = {
   parseReply,
   classify,
   needsApproval,
+  isToggle,
+  undoKind,
+  UNDO_MAX,
+  undoInfoScript,
+  restoreScript,
   describe,
 };

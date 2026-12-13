@@ -54,13 +54,15 @@ function normalizePolicy(p, role) {
   };
 }
 
-// 저장 파일 전체를 정리한다: { roles: {owner:{…}, …}, lastUser: 'sha256…' | null }
+// 저장 파일 전체를 정리한다: { roles: {owner:{…}, …}, lastUser: 'sha256…' | null, startFresh: boolean }
+// startFresh(0.6.4, 기본 켬): 브라우저를 켤 때마다 앞 사람이 남긴 ERP 로그인을 지워, 켠 사람이 새로 로그인하게 한다.
 function normalizeSettings(raw) {
   const v = raw && typeof raw === 'object' ? raw : {};
   const roles = {};
   for (const r of ROLES) roles[r] = normalizePolicy(v.roles && v.roles[r], r);
   const lastUser = typeof v.lastUser === 'string' && /^[0-9a-f]{64}$/.test(v.lastUser) ? v.lastUser : null;
-  return { roles, lastUser };
+  const startFresh = typeof v.startFresh === 'boolean' ? v.startFresh : true;
+  return { roles, lastUser, startFresh };
 }
 
 function policyFor(settings, role) {

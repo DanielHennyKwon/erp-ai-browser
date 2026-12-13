@@ -242,3 +242,9 @@ body.lock-erp #lock .lock-bar { background: #7c2d12; }
 .guard-form .g-row select { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; max-width: none; }
 .guard-form .why, .guard-note { color: var(--muted); font-size: 12px; }
 #lock form[hidden], #lock[hidden] { display: none; }
+
+/* 맡기기 자동 실행·되돌리기(0.6.4) */
+.risk.auto { background: #eef6ff; color: #1d4ed8; }
+.risk.undone { background: #f1f3f7; color: #6b7180; text-decoration: line-through; }
+#agent-undo[hidden] { display: none; }
+#agent-undo { margin-left: 8px; }
