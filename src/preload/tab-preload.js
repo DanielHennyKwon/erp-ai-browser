@@ -49,6 +49,8 @@ function pickPassword(fields) {
 
 let lastSent = '';
 let lastSentAt = 0;
+let filledSig = ''; // 보관함에서 채운 값(그대로 보내면 '저장된 계정으로 로그인'만 알린다, 0.8.1)
+let usedAt = 0;
 function capture() {
   try {
     const pw = pickPassword(passwordFields());
@@ -57,6 +59,13 @@ function capture() {
     const username = String((user && user.value) || '').slice(0, MAX_USER);
     const password = String(pw.value).slice(0, MAX_PASS);
     const sig = `${username}\u0000${password}`;
+    if (filledSig && sig === filledSig) {
+      if (Date.now() - usedAt > 5000) {
+        usedAt = Date.now();
+        ipcRenderer.send('vault:login-used');
+      }
+      return;
+    }
     if (sig === lastSent && Date.now() - lastSentAt < 5000) return;
     lastSent = sig;
     lastSentAt = Date.now();
@@ -66,8 +75,11 @@ function capture() {
   }
 }
 
-// 보내는 순간을 여러 길로 잡는다: 폼 제출, 로그인 단추 클릭, 비밀번호 칸에서 Enter
+// 보내는 순간을 여러 길로 잡는다: 폼 제출, 로그인 단추 클릭, 비밀번호 칸에서 Enter,
+// 그리고 비밀번호를 넣은 채 페이지를 떠날 때(스크립트로 로그인하는 사이트, 0.8.1)
 document.addEventListener('submit', capture, true);
+window.addEventListener('pagehide', capture, true);
+window.addEventListener('beforeunload', capture, true);
 document.addEventListener(
   'keydown',
   (e) => {
@@ -156,6 +168,28 @@ ipcRenderer.on('vault:fill', (_e, data, opts) => {
   if (!pw && !user) return;
   if (user && data.username && !(onlyEmpty && user.value)) setValue(user, String(data.username));
   if (pw && !(onlyEmpty && pw.value)) setValue(pw, String(data.password || ''));
-  lastSent = `${data.username || ''}\u0000${data.password || ''}`; // 채운 값을 그대로 보내면 다시 묻지 않게
-  lastSentAt = Date.now() + 60000;
+  filledSig = `${data.username || ''}\u0000${data.password || ''}`; // 채운 값을 그대로 보내면 다시 묻지 않게
+  // 보관함 목록에서 [열고 로그인]을 눌렀을 때만(0.8.1): 채운 뒤 로그인 단추를 누른다
+  if (opts && opts.submit) setTimeout(() => submitLogin(pw, user), 250);
 });
+
+const SUBMIT_TEXT = /^(로그인|로그 인|login|log in|sign in|signin|확인|다음|next|continue|계속)$/i;
+function submitLogin(pw, user) {
+  try {
+    const field = pw || user;
+    if (!field || !field.isConnected) return;
+    const form = field.form;
+    const scope = form || document;
+    const cands = Array.from(scope.querySelectorAll('button, input[type="submit"], input[type="image"], [role="button"], a')).filter(visible);
+    const byType = cands.find((b) => (b.getAttribute('type') || '').toLowerCase() === 'submit' || (b.tagName === 'INPUT' && /submit|image/i.test(b.type)));
+    const label = (b) => String(b.value || b.getAttribute('aria-label') || b.textContent || '').trim().replace(/\s+/g, ' ');
+    const byText = cands.find((b) => SUBMIT_TEXT.test(label(b)));
+    const btn = byType || byText;
+    if (btn) return btn.click();
+    if (form && form.requestSubmit) return form.requestSubmit();
+    field.focus();
+    for (const type of ['keydown', 'keypress', 'keyup']) field.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+  } catch {
+    /* 무시 */
+  }
+}

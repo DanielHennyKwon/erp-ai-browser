@@ -13,7 +13,7 @@ const BAR_HEIGHT = 40;
 const MENU_LIMIT = 300;
 
 class VaultUi {
-  constructor({ getWindow, tabs, vault, sendToShell, relayout, openUrl }) {
+  constructor({ getWindow, tabs, vault, sendToShell, relayout, openUrl, webSession = null, now = Date.now }) {
     this.getWindow = getWindow;
     this.tabs = tabs;
     this.vault = vault;
@@ -26,11 +26,19 @@ class VaultUi {
     this.win = null; // 관리 창
     this.barShown = null;
     this.lastActiveUrl = null;
+    this.webSession = webSession; // () => 일반 탭 저장소(자동 로그아웃 때 그 사이트 로그인 정보를 지움)
+    this.now = now;
+    this.autoLogin = new Map(); // tabId → { id, origin, until, tries } 보관함 목록에서 [열고 로그인]
+    this.autoFilled = new Map(); // tabId → 이미 자동으로 채운 사이트(같은 화면에서 거듭 채우지 않게)
+    this.logoutTimers = new Map(); // 사이트(호스트) → { timer, at, host }
 
     vault.onChange((what) => {
       if (what === 'user') {
         this.bars.clear();
         this.pending.clear();
+        this.autoLogin.clear();
+        this.autoFilled.clear();
+        this.clearLogoutTimers();
         if (!vault.user && this.win && !this.win.isDestroyed()) this.win.close();
       }
       if (what === 'lock') this._refreshFillBars();
@@ -62,6 +70,8 @@ class VaultUi {
   }
 
   onTabClosed(id) {
+    this.autoLogin.delete(id);
+    this.autoFilled.delete(id);
     this.bars.delete(id);
     this.pending.delete(id);
     this.formFrames.delete(id);
@@ -134,7 +144,7 @@ class VaultUi {
     if (!frameAlive(frame)) return false;
     const v = this.vault.fillValue(String(id || ''), frame.url);
     if (!v) return false;
-    frame.send('vault:fill', v, { onlyEmpty: !!opts.onlyEmpty });
+    frame.send('vault:fill', v, { onlyEmpty: !!opts.onlyEmpty, submit: !!opts.submit });
     const t = this.tabs.active();
     if (t && this.bars.get(t.id)?.kind === 'fill') this._setBar(t.id, null);
     return true;
@@ -174,17 +184,87 @@ class VaultUi {
     return t && t.kind === 'web' ? t : null;
   }
 
+  // ---------- 자동 로그아웃(0.8.1) ----------
+  // 보관함에 저장된 사이트에 로그인하면(저장된 계정으로 보내거나 새로 저장하면) 정한 시간 뒤 그 사이트 로그인 정보를 지우고 탭을 새로 고친다.
+  startLogoutTimer(url) {
+    const min = this.vault.prefs().logoutMin;
+    const host = siteKey(url);
+    if (!min || !host || !this.webSession) return;
+    const old = this.logoutTimers.get(host);
+    if (old) clearTimeout(old.timer);
+    const at = this.now() + min * 60000;
+    const timer = setTimeout(() => this.logoutSite(host).catch(() => {}), min * 60000);
+    if (timer.unref) timer.unref();
+    this.logoutTimers.set(host, { timer, at, host });
+  }
+
+  clearLogoutTimers() {
+    for (const v of this.logoutTimers.values()) clearTimeout(v.timer);
+    this.logoutTimers.clear();
+  }
+
+  logoutTimerList() {
+    return [...this.logoutTimers.values()].map((v) => ({ host: v.host, at: v.at })).sort((a, b) => a.at - b.at);
+  }
+
+  async logoutSite(host) {
+    const v = this.logoutTimers.get(host);
+    if (v) clearTimeout(v.timer);
+    this.logoutTimers.delete(host);
+    const ses = this.webSession && this.webSession();
+    if (!ses) return false;
+    const n = await clearSiteLogin(ses, host);
+    for (const t of this.tabs.tabs.values()) {
+      if (t.kind !== 'web') continue;
+      if (siteKey(t.view.webContents.getURL()) === host || hostMatches(hostOf(t.view.webContents.getURL()), host)) t.view.webContents.reload();
+    }
+    this.sendToShell('toast', `${host} 자동 로그아웃했어요 (정한 시간이 지나서)`);
+    if (this.win && !this.win.isDestroyed()) this.win.webContents.send('v:changed', 'logout');
+    return n;
+  }
+
   setupTabIpc() {
     ipcMain.on('vault:form-seen', (event) => {
       const t = this._webTabOf(event);
       const frame = event.senderFrame;
       if (!t || !frameAlive(frame)) return;
       this.formFrames.set(t.id, frame); // 저장된 계정이 없어도 기억([🔑 보관함]으로 직접 넣을 때 씀)
+      // 보관함 목록에서 [열고 로그인]을 누른 탭: 그 사이트면 채우고 로그인 단추까지 누른다(아이디·비밀번호를 두 화면에 나눠 받는 사이트는 두 번까지)
+      const al = this.autoLogin.get(t.id);
+      if (al) {
+        if (this.now() > al.until || al.tries >= 2) this.autoLogin.delete(t.id);
+        else if (this.vault.siteOf(frame.url) && sameHost(this.vault.siteOf(frame.url).origin, al.origin)) {
+          al.tries++;
+          if (this._fillFrame(frame, al.id, { onlyEmpty: false, submit: true })) {
+            this.sendToShell('toast', `${hostOf(al.origin)}에 보관함 계정으로 로그인하는 중이에요`);
+            this.startLogoutTimer(frame.url);
+            return;
+          }
+        }
+      }
       const offer = this.vault.fillOffer(frame.url);
       if (!offer) return;
       const cur = this.bars.get(t.id);
       if (cur && cur.kind !== 'fill') return; // 저장 묻는 중이면 그대로
+      // 저장된 사이트의 로그인 화면이 뜨면 바로 채운다(0.8.1, 계정이 하나일 때. 설정에서 끌 수 있음)
+      const autoId = this.vault.autoFillId(frame.url);
+      const key = `${frame.url.split(/[?#]/)[0]}`;
+      if (autoId && this.autoFilled.get(t.id) !== key) {
+        this.autoFilled.set(t.id, key);
+        if (this._fillFrame(frame, autoId, { onlyEmpty: true })) {
+          if (t === this.tabs.active()) this.sendToShell('toast', `${offer.host} 아이디·비밀번호를 보관함에서 채웠어요`);
+          return;
+        }
+      }
       this._setBar(t.id, { kind: 'fill', ...offer });
+    });
+
+    // 보관함에서 채운 값 그대로 로그인했을 때(0.8.1): 자동 로그아웃 시계를 건다
+    ipcMain.on('vault:login-used', (event) => {
+      const t = this._webTabOf(event);
+      const frame = event.senderFrame;
+      if (!t || !frameAlive(frame)) return;
+      if (this.vault.hasSite(frame.url)) this.startLogoutTimer(frame.url);
     });
 
     // 아이디·비밀번호 칸을 처음 눌렀을 때(0.6.3)
@@ -210,6 +290,11 @@ class VaultUi {
       if (!t || !frameAlive(frame) || !data || typeof data !== 'object') return;
       const p = this.vault.captured({ url: frame.url, username: String(data.username || ''), password: String(data.password || '') });
       if (!p) return;
+      if (p.kind === 'same') {
+        this.startLogoutTimer(frame.url);
+        return;
+      }
+      p.url = frame.url;
       this.pending.set(t.id, p);
       this._setBar(t.id, { kind: p.kind === 'update' ? 'update' : 'save', host: p.host, username: p.username });
     });
@@ -294,7 +379,7 @@ class VaultUi {
       else if (site) items.push({ label: `${site.host}에 저장된 로그인이 없어요`, enabled: false });
       else items.push({ label: '웹 페이지(https) 탭에서 쓸 수 있어요', enabled: false });
       if (site) items.push({ label: `${site.host} 로그인 직접 추가…`, click: () => this.openManager('add-login') });
-      items.push({ type: 'separator' }, { label: '🔒 비밀번호 보관함 열기…', click: () => this.openManager('passwords') }, { label: '보관함 설정(보관함 비밀번호)…', click: () => this.openManager('settings') });
+      items.push({ type: 'separator' }, { label: '🔒 비밀번호 보관함 열기…', click: () => this.openManager('passwords') }, { label: '보관함 설정(자동 채우기·자동 로그아웃)…', click: () => this.openManager('settings') });
       Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(Number(pos?.x) || 0), y: Math.round(Number(pos?.y) || 0) });
       return { ok: true };
     });
@@ -325,6 +410,7 @@ class VaultUi {
           if (action === 'save') {
             const r = await this.vault.saveCaptured(p);
             this.sendToShell('toast', r === 'updated' ? `${p.host} 비밀번호를 바꿔 저장했어요` : `${p.host} 로그인을 보관함에 암호화해 저장했어요`);
+            this.startLogoutTimer(p.url || p.origin);
           } else {
             this.vault.neverFor(p.origin);
             this.sendToShell('toast', `${p.host}에서는 비밀번호 저장을 묻지 않을게요`);
@@ -532,6 +618,19 @@ class VaultUi {
       return t && t.kind === 'web' ? v.siteOf(t.url || '') : null;
     });
     handle('v:lock:now', () => v.lockNow());
+    handle('v:prefs:get', () => ({ ...v.prefs(), timers: this.logoutTimerList() }));
+    handle('v:prefs:set', (req) => v.setPrefs({ autoFill: req && 'autoFill' in req ? !!req.autoFill : undefined, logoutMin: req && 'logoutMin' in req ? Number(req.logoutMin) : undefined }));
+    handle('v:logout-now', (host) => this.logoutSite(String(host || '')));
+    // 보관함 목록에서 [열고 로그인](0.8.1): 새 탭으로 열고, 로그인 화면이 뜨면 채우고 로그인 단추를 누른다
+    handle('v:pw:login', async (id) => {
+      const tgt = await v.loginTarget(String(id || ''));
+      if (!isWebUrl(tgt.url)) throw new Error('열 수 없는 주소예요');
+      const tab = this.tabs.createWebTab(tgt.url);
+      this.autoLogin.set(tab.id, { id: tgt.id, origin: tgt.origin, until: this.now() + 90000, tries: 0 });
+      const w = this.getWindow();
+      if (w) w.focus();
+      return { host: tgt.host };
+    });
 
     handle('v:pw:list', () => v.loginList());
     handle('v:pw:reveal', (id) => v.reveal(String(id)));
@@ -581,6 +680,52 @@ class VaultUi {
   }
 }
 
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+// 사이트 묶음 키: www. 를 뗀 호스트
+function siteKey(url) {
+  return hostOf(url).replace(/^www\./, '');
+}
+function sameHost(a, b) {
+  return siteKey(a) === siteKey(b);
+}
+// 쿠키 도메인(앞의 점 뗀 것)이 그 사이트이거나 그 사이트의 상위 도메인이면(예: nid.naver.com ← naver.com) 그 사이트 로그인으로 본다
+function hostMatches(cookieDomain, host) {
+  const d = String(cookieDomain || '').replace(/^\./, '').toLowerCase();
+  const h = String(host || '').toLowerCase();
+  if (!d || !h || !d.includes('.')) return false;
+  return h === d || h.endsWith('.' + d) || d.endsWith('.' + h);
+}
+// 그 사이트의 쿠키·저장소를 지운다(자동 로그아웃). 다른 사이트는 건드리지 않는다.
+async function clearSiteLogin(ses, host) {
+  let n = 0;
+  const cookies = await ses.cookies.get({});
+  for (const c of cookies) {
+    if (!hostMatches(c.domain, host)) continue;
+    const d = String(c.domain || '').replace(/^\./, '');
+    const url = `${c.secure ? 'https' : 'http'}://${d}${c.path || '/'}`;
+    try {
+      await ses.cookies.remove(url, c.name);
+      n++;
+    } catch {
+      /* 무시 */
+    }
+  }
+  for (const origin of [`https://${host}`, `https://www.${host}`]) {
+    try {
+      await ses.clearStorageData({ origin, storages: ['localstorage', 'indexdb', 'serviceworkers', 'cachestorage', 'websql'] });
+    } catch {
+      /* 무시 */
+    }
+  }
+  return n;
+}
+
 function frameAlive(frame) {
   try {
     return !!frame && !frame.isDestroyed?.() && !frame.detached && /^https?:/.test(frame.url);
@@ -608,4 +753,4 @@ function stamp() {
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 }
 
-module.exports = { VaultUi, BAR_HEIGHT };
+module.exports = { VaultUi, BAR_HEIGHT, hostMatches, siteKey, clearSiteLogin };

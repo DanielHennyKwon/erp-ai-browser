@@ -49,3 +49,7 @@ th { background: #f7f7fb; font-weight: 600; font-size: 12px; color: var(--muted)
 td.pw { font-family: Consolas, monospace; }
 .empty { padding: 30px; text-align: center; color: var(--muted); }
 #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1f2330; color: #fff; padding: 9px 16px; border-radius: 10px; max-width: 80%; }
+/* 0.8.1 */
+a.site { color: inherit; font-weight: 600; text-decoration: none; border-bottom: 1px dashed currentColor; }
+a.site:hover { color: #7c3aed; }
+details.card > summary { cursor: pointer; font-weight: 700; margin-bottom: 6px; }

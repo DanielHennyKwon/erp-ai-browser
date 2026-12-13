@@ -147,6 +147,7 @@ function createWindow() {
     vault,
     sendToShell,
     relayout: layout,
+    webSession: () => session.fromPartition(WEB_PARTITION),
     openUrl: (url, { newTab } = {}) => {
       if (newTab) tabs.open(url, { fromKind: 'erp' });
       else tabs.open(url, { fromKind: tabs.active() ? tabs.active().kind : 'erp' });
