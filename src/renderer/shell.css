@@ -1,5 +1,6 @@
 :root {
-  --top-h: 84px;      /* main.js TOP_HEIGHT와 맞출 것 */
+  --top-h: 114px;     /* main.js TOP_HEIGHT와 맞출 것 (탭 36 + 도구 48 + 북마크 줄 30) */
+  --bmbar-h: 30px;
   --tabbar-h: 36px;
   --side-w: 400px;    /* main.js SIDEBAR_WIDTH와 맞출 것 */
   --bg: #eceef3;
@@ -59,7 +60,7 @@ button.chip:hover:not(:disabled) { border-color: var(--ai-2); color: var(--ai); 
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 50% { opacity: .55; } }
 
-#toolbar { height: calc(var(--top-h) - var(--tabbar-h)); display: flex; align-items: center; gap: 4px; padding: 0 10px; background: #fff; }
+#toolbar { height: calc(var(--top-h) - var(--tabbar-h) - var(--bmbar-h)); display: flex; align-items: center; gap: 4px; padding: 0 10px; background: #fff; }
 #address-form { flex: 1; display: flex; align-items: center; gap: 8px; background: #f1f3f7; border: 1px solid transparent; border-radius: 20px; padding: 5px 12px; margin: 0 6px; transition: background .12s, border-color .12s; }
 #address-form:focus-within { background: #fff; border-color: #b9a4f5; box-shadow: 0 0 0 3px #7c3aed1f; }
 #address { flex: 1; border: 0; outline: none; font: inherit; background: transparent; }
@@ -201,15 +202,16 @@ body.has-bar { --bar-h: 40px; }
 .asset-steps .risk { margin-left: 6px; }
 
 /* ---------- 오른쪽 구글·네이버 창(0.6.2) ---------- */
-:root { --portal-w: 0px; --portal-head: 30px; /* main.js PORTAL_WIDTH, portal.js HEAD와 맞출 것 */ }
-#portal { position: fixed; top: calc(var(--top-h) + var(--bar-h, 0px)); right: var(--side-w); bottom: 0; width: var(--portal-w); border-left: 1px solid var(--line); background: #fff; }
-body.no-sidebar #portal { right: 0; }
-#portal .phead { position: absolute; left: 0; right: 0; top: 0; height: var(--portal-head); display: flex; align-items: center; gap: 4px; padding: 0 6px 0 10px; background: var(--bg); border-bottom: 1px solid var(--line); font-size: 12px; }
-#portal .phead.second { top: 50%; border-top: 1px solid var(--line); }
-#portal .pname { white-space: nowrap; }
-#portal .ptitle { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
-#portal .phead button { padding: 1px 7px; font-size: 12px; border-radius: 6px; }
-#portal-toggle.on { background: var(--erp-bg); color: var(--erp); font-weight: 600; }
+/* 탭 위 북마크 줄(0.6.3) */
+#bmbar { height: var(--bmbar-h); display: flex; align-items: center; gap: 2px; padding: 0 8px; background: #fff; border-top: 1px solid var(--line-soft); }
+#bmbar-items { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow: hidden; }
+#bmbar .bm { flex: none; max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 2px 8px; font-size: 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; }
+#bmbar .bm:hover { background: #eef0f5; }
+#bmbar .bm[hidden] { display: none; }
+#bmbar .bm.tool { color: var(--muted); }
+#bmbar .bm:disabled { opacity: 0.45; cursor: default; }
+#bmbar .bm-note { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#bmbar .bm-gap { width: 6px; border-left: 1px solid var(--line-soft); height: 16px; margin-left: 4px; }
 
 /* ---------- 화면 잠금(0.6.2) ---------- */
 #lock { position: fixed; inset: 0; z-index: 1000; background: #1f2330; color: #fff; }
@@ -239,4 +241,4 @@ body.lock-erp #lock .lock-bar { background: #7c2d12; }
 .guard-form .g-row:has(input[type=checkbox]) { flex-direction: row; justify-content: space-between; align-items: center; }
 .guard-form .g-row select { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; max-width: none; }
 .guard-form .why, .guard-note { color: var(--muted); font-size: 12px; }
-#lock form[hidden], #portal[hidden], #lock[hidden] { display: none; }
+#lock form[hidden], #lock[hidden] { display: none; }

@@ -1,12 +1,12 @@
 'use strict';
 // 보관함과 화면을 잇는 곳(메인 프로세스):
-//  - 셸: ☆ 단추, [북마크] 메뉴, 탭 위 알림 줄(저장할까요? / 채우기)
-//  - 탭: 로그인 폼 감지·저장 요청을 받고, [채우기]를 누르면 그 프레임에만 값을 보냄
+//  - 셸: ☆ 단추, [북마크] 메뉴, 탭 위 북마크 줄(0.6.3), [🔑 보관함] 단추, 탭 위 알림 줄(저장할까요? / 채우기)
+//  - 탭: 로그인 폼 감지·저장 요청을 받고, [채우기]를 누르거나 아이디·비밀번호 칸을 누르면 그 프레임에만 값을 보냄
 //  - 관리 창: 북마크·비밀번호 보관함(별도 창. AI 옆 창·맡기기는 이 창을 읽지 못한다)
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { BrowserWindow, Menu, ipcMain, dialog, clipboard, session } = require('electron');
+const { BrowserWindow, Menu, ipcMain, dialog, clipboard } = require('electron');
 const { isWebUrl } = require('./policy');
 
 const BAR_HEIGHT = 40;
@@ -24,7 +24,6 @@ class VaultUi {
     this.pending = new Map(); // tabId → 저장 대기(비밀번호 포함, 메모리에만)
     this.formFrames = new Map(); // tabId → 비밀번호 칸이 보인 프레임
     this.win = null; // 관리 창
-    this.idvWin = null;
     this.barShown = null;
     this.lastActiveUrl = null;
 
@@ -56,10 +55,7 @@ class VaultUi {
       const bar = t && this.bars.get(t.id);
       if (bar && bar.kind === 'fill') {
         const frame = this.formFrames.get(t.id);
-        if (!frameAlive(frame) || !this.vault.fillOffer(frame.url)) {
-          this.bars.delete(t.id);
-          this.formFrames.delete(t.id);
-        }
+        if (!frameAlive(frame) || !this.vault.fillOffer(frame.url)) this.bars.delete(t.id);
       }
     }
     this._showActiveBar();
@@ -77,6 +73,71 @@ class VaultUi {
     const st = this.vault.status();
     const can = st.ready && t && t.kind === 'web' && isWebUrl(t.url || '');
     this.sendToShell('bm-state', { ready: st.ready, can: !!can, bookmarked: !!(can && this.vault.isBookmarked(t.url)), message: st.ready ? '' : st.message });
+    const items = this.vault.barItems();
+    const key = JSON.stringify(items);
+    if (key !== this.lastBarKey) {
+      this.lastBarKey = key;
+      this.sendToShell('bm-bar', { ready: !!items, items: items || [], message: st.ready ? '' : st.message });
+    }
+  }
+
+  // 북마크 줄에서 하나를 열 때. 기본은 지금 탭(ERP 탭이면 새 탭), Ctrl·가운데 단추는 새 탭.
+  _openBookmark(node, newTab) {
+    if (!node || node.type !== 'url' || !isWebUrl(node.url)) return;
+    this.openUrl(node.url, { newTab: !!newTab });
+  }
+
+  _folderMenu(folder) {
+    let shown = 0;
+    const build = (node) => {
+      const out = [];
+      for (const c of node.children) {
+        if (shown >= MENU_LIMIT) {
+          out.push({ label: '… 더 보기는 [북마크 관리]에서', click: () => this.openManager('bookmarks') });
+          break;
+        }
+        shown++;
+        if (c.type === 'folder') out.push({ label: menuLabel(c.title), submenu: c.children.length ? build(c) : [{ label: '(비어 있음)', enabled: false }] });
+        else out.push({ label: menuLabel(c.title), toolTip: c.url, click: (_m, _w, ev) => this._openBookmark(c, ev && (ev.ctrlKey || ev.metaKey)) });
+      }
+      return out;
+    };
+    const items = build(folder);
+    if (!items.length) items.push({ label: '(비어 있음)', enabled: false });
+    if (folder.children.length) {
+      items.push({ type: 'separator' });
+      items.push({
+        label: '모두 새 탭으로 열기',
+        click: () => {
+          let n = 0;
+          for (const c of folder.children) if (c.type === 'url' && n < 20 && isWebUrl(c.url)) (this.openUrl(c.url, { newTab: true }), n++);
+        },
+      });
+    }
+    return items;
+  }
+
+  // 아이디·비밀번호 칸을 눌렀을 때, 또는 [🔑 보관함]을 눌렀을 때 계정 고르기 메뉴
+  _accountMenu(frame, offer, pos) {
+    const win = this.getWindow();
+    if (!win || !offer || !offer.accounts.length) return false;
+    const items = offer.accounts.map((a) => ({
+      label: menuLabel(`${a.username}  ·  ${offer.host}`),
+      click: () => this._fillFrame(frame, a.id, { onlyEmpty: false }),
+    }));
+    items.push({ type: 'separator' }, { label: '보관함 관리…', click: () => this.openManager('passwords') });
+    Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(Number(pos?.x) || 0), y: Math.round(Number(pos?.y) || 0) });
+    return true;
+  }
+
+  _fillFrame(frame, id, opts = {}) {
+    if (!frameAlive(frame)) return false;
+    const v = this.vault.fillValue(String(id || ''), frame.url);
+    if (!v) return false;
+    frame.send('vault:fill', v, { onlyEmpty: !!opts.onlyEmpty });
+    const t = this.tabs.active();
+    if (t && this.bars.get(t.id)?.kind === 'fill') this._setBar(t.id, null);
+    return true;
   }
 
   // ---------- 알림 줄 ----------
@@ -118,12 +179,29 @@ class VaultUi {
       const t = this._webTabOf(event);
       const frame = event.senderFrame;
       if (!t || !frameAlive(frame)) return;
+      this.formFrames.set(t.id, frame); // 저장된 계정이 없어도 기억([🔑 보관함]으로 직접 넣을 때 씀)
       const offer = this.vault.fillOffer(frame.url);
       if (!offer) return;
-      this.formFrames.set(t.id, frame);
       const cur = this.bars.get(t.id);
       if (cur && cur.kind !== 'fill') return; // 저장 묻는 중이면 그대로
       this._setBar(t.id, { kind: 'fill', ...offer });
+    });
+
+    // 아이디·비밀번호 칸을 처음 눌렀을 때(0.6.3)
+    ipcMain.on('vault:field-focus', (event) => {
+      const t = this._webTabOf(event);
+      const frame = event.senderFrame;
+      if (!t || !frameAlive(frame) || t !== this.tabs.active()) return;
+      this.formFrames.set(t.id, frame);
+      const plan = this.vault.focusPlan(frame.url);
+      if (!plan) return;
+      const cur = this.bars.get(t.id);
+      if (cur && cur.kind !== 'fill') return; // 저장 묻는 중이면 그대로
+      if (plan.action === 'fill') {
+        if (this._fillFrame(frame, plan.id, { onlyEmpty: true })) this.sendToShell('toast', `${plan.offer.host} 아이디·비밀번호를 보관함에서 채웠어요`);
+        return;
+      }
+      this._setBar(t.id, { kind: 'fill', ...plan.offer });
     });
 
     ipcMain.on('vault:captured', async (event, data) => {
@@ -133,13 +211,7 @@ class VaultUi {
       const p = this.vault.captured({ url: frame.url, username: String(data.username || ''), password: String(data.password || '') });
       if (!p) return;
       this.pending.set(t.id, p);
-      let blocked = null;
-      try {
-        blocked = await this.vault.saveBlocker();
-      } catch {
-        return;
-      }
-      this._setBar(t.id, { kind: p.kind === 'update' ? 'update' : 'save', host: p.host, username: p.username, needPin: !!blocked });
+      this._setBar(t.id, { kind: p.kind === 'update' ? 'update' : 'save', host: p.host, username: p.username });
     });
   }
 
@@ -163,6 +235,70 @@ class VaultUi {
       return true;
     });
 
+    // 탭 위 북마크 줄(0.6.3)
+    handle('bm:bar-open', (req) => {
+      const id = String(req?.id || '');
+      const hit = this.vault.status().ready ? this.vault.bookmarkTree() : null;
+      if (!hit) return false;
+      const node = findNode(hit.root, id);
+      if (!node) return false;
+      this._openBookmark(node, !!req?.newTab);
+      return true;
+    });
+    handle('bm:bar-folder', (req) => {
+      const win = this.getWindow();
+      if (!win || !this.vault.status().ready) return false;
+      const id = String(req?.id || '');
+      let folder;
+      if (id === 'overflow') {
+        const root = this.vault.bookmarkTree().root;
+        const from = Math.max(0, Number(req?.from) || 0);
+        folder = { children: root.children.slice(from) };
+      } else folder = this.vault.folderNode(id);
+      if (!folder) return false;
+      Menu.buildFromTemplate(this._folderMenu(folder)).popup({ window: win, x: Math.round(Number(req?.x) || 0), y: Math.round(Number(req?.y) || 0) });
+      return true;
+    });
+    handle('bm:bar-import', (req) => {
+      const win = this.getWindow();
+      if (!win) return false;
+      Menu.buildFromTemplate(this._importItems()).popup({ window: win, x: Math.round(Number(req?.x) || 0), y: Math.round(Number(req?.y) || 0) });
+      return true;
+    });
+
+    // [🔑 보관함] 단추(0.6.3): 이 사이트 로그인 채우기. 없으면 추가·관리 메뉴.
+    handle('vault:quick', (pos) => {
+      const st = this.vault.status();
+      if (!st.ready) return { ok: false, message: st.message };
+      const t = this.tabs.active();
+      const site = t && t.kind === 'web' ? this.vault.siteOf(t.url || '') : null;
+      const frame = t ? this.formFrames.get(t.id) : null;
+      const frameOk = frameAlive(frame) && site && this.vault.siteOf(frame.url)?.origin === site.origin;
+      const offer = site ? this.vault.fillOffer(t.url) : null;
+      if (offer && !offer.canFill) {
+        this.openManager('unlock-fill');
+        return { ok: true };
+      }
+      if (offer && frameOk) {
+        if (offer.count === 1) {
+          this._fillFrame(frame, offer.accounts[0].id);
+          return { ok: true, message: `${offer.host} 아이디·비밀번호를 채웠어요` };
+        }
+        this._accountMenu(frame, offer, pos);
+        return { ok: true };
+      }
+      const win = this.getWindow();
+      if (!win) return { ok: false };
+      const items = [];
+      if (offer) items.push({ label: `${offer.host}에 저장된 로그인 ${offer.count}개 (이 화면에 로그인 칸이 없어요)`, enabled: false });
+      else if (site) items.push({ label: `${site.host}에 저장된 로그인이 없어요`, enabled: false });
+      else items.push({ label: '웹 페이지(https) 탭에서 쓸 수 있어요', enabled: false });
+      if (site) items.push({ label: `${site.host} 로그인 직접 추가…`, click: () => this.openManager('add-login') });
+      items.push({ type: 'separator' }, { label: '🔒 비밀번호 보관함 열기…', click: () => this.openManager('passwords') }, { label: '보관함 설정(보관함 비밀번호)…', click: () => this.openManager('settings') });
+      Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(Number(pos?.x) || 0), y: Math.round(Number(pos?.y) || 0) });
+      return { ok: true };
+    });
+
     handle('vault:open', (section) => {
       this.openManager(String(section || 'bookmarks'));
       return true;
@@ -179,15 +315,11 @@ class VaultUi {
         this._setBar(t.id, null);
         return true;
       }
-      if ((bar.kind === 'save' || bar.kind === 'update') && (action === 'save' || action === 'never' || action === 'setup-pin')) {
+      if ((bar.kind === 'save' || bar.kind === 'update') && (action === 'save' || action === 'never')) {
         const p = this.pending.get(t.id);
         if (!p) {
           this._setBar(t.id, null);
           return false;
-        }
-        if (action === 'setup-pin') {
-          this.openManager('settings');
-          return true;
         }
         try {
           if (action === 'save') {
@@ -198,10 +330,6 @@ class VaultUi {
             this.sendToShell('toast', `${p.host}에서는 비밀번호 저장을 묻지 않을게요`);
           }
         } catch (err) {
-          if (err.code === 'need-pin') {
-            this._setBar(t.id, { ...bar, needPin: true });
-            return false;
-          }
           this.sendToShell('toast', err.message);
           return false;
         }
@@ -212,11 +340,7 @@ class VaultUi {
       if (bar.kind === 'fill') {
         const frame = this.formFrames.get(t.id);
         if (action === 'unlock') {
-          const st = await this.vault.lockState().catch(() => null);
-          if (st && st.pcMethod === 'hello') {
-            const r = await this.vault.pcHello();
-            if (!r.ok) this.sendToShell('toast', r.message);
-          } else this.openManager('unlock-fill');
+          this.openManager('unlock-fill');
           return true;
         }
         if (action === 'fill') {
@@ -224,11 +348,7 @@ class VaultUi {
             this._setBar(t.id, null);
             return false;
           }
-          const v = this.vault.fillValue(String(req?.id || ''), frame.url);
-          if (!v) return false;
-          frame.send('vault:fill', v);
-          this._setBar(t.id, null);
-          return true;
+          return this._fillFrame(frame, req?.id);
         }
       }
       return false;
@@ -277,26 +397,29 @@ class VaultUi {
     else items.push({ label: '아직 북마크가 없어요', enabled: false });
     items.push({ type: 'separator' });
     items.push({ label: '북마크 관리…', click: () => this.openManager('bookmarks') });
-    const browsers = this.vault.browserProfiles();
-    items.push({
-      label: '가져오기',
-      submenu: [
-        ...browsers.map((b) => ({ label: `${b.label}에서`, click: () => this.importFromBrowser(b.id) })),
-        ...(browsers.length ? [{ type: 'separator' }] : [{ label: '이 PC에서 크롬·엣지·웨일 북마크를 찾지 못했어요', enabled: false }]),
-        { label: '북마크 HTML 파일…', click: () => this.importHtmlDialog() },
-      ],
-    });
+    items.push({ label: '가져오기', submenu: this._importItems() });
     items.push({ label: 'HTML 파일로 내보내기…', click: () => this.exportHtmlDialog() });
     items.push({ type: 'separator' });
     items.push({ label: '🔒 비밀번호 보관함…', click: () => this.openManager('passwords') });
     return items;
   }
 
+  _importItems() {
+    const browsers = this.vault.browserProfiles();
+    return [
+      { label: '가져온 북마크바는 탭 위 북마크 줄에, 나머지는 날짜 폴더에 넣어요', enabled: false },
+      { type: 'separator' },
+      ...browsers.map((b) => ({ label: `${b.label}에서`, click: () => this.importFromBrowser(b.id) })),
+      ...(browsers.length ? [{ type: 'separator' }] : [{ label: '이 PC에서 크롬·엣지·웨일 북마크를 찾지 못했어요', enabled: false }]),
+      { label: '북마크 HTML 파일…', click: () => this.importHtmlDialog() },
+    ];
+  }
+
   // ---------- 가져오기·내보내기(파일 창은 메인이 연다. 화면은 경로를 모른다) ----------
   importFromBrowser(id) {
     try {
       const r = this.vault.importFromBrowser(id);
-      const msg = r.added ? `${r.label} 북마크 ${r.added}개를 가져왔어요` + (r.dup ? ` (이미 있는 ${r.dup}개는 뺐어요)` : '') : `새로 가져올 북마크가 없어요` + (r.dup ? ` (모두 ${r.dup}개가 이미 있어요)` : '');
+      const msg = r.added ? `${r.label} 북마크 ${r.added}개를 가져왔어요` + (r.bar ? ` (북마크 줄에 ${r.bar}개)` : '') + (r.dup ? ` · 이미 있는 ${r.dup}개는 뺐어요` : '') : `새로 가져올 북마크가 없어요` + (r.dup ? ` (모두 ${r.dup}개가 이미 있어요)` : '');
       this.sendToShell('toast', msg);
       return { ok: true, message: msg };
     } catch (err) {
@@ -316,7 +439,7 @@ class VaultUi {
       const st = fs.statSync(filePaths[0]);
       if (st.size > 30 * 1024 * 1024) throw new Error('파일이 너무 커요');
       const r = this.vault.importBookmarkHtml(fs.readFileSync(filePaths[0], 'utf8'), path.basename(filePaths[0]));
-      const msg = r.added ? `북마크 ${r.added}개를 가져왔어요` + (r.dup ? ` (이미 있는 ${r.dup}개는 뺐어요)` : '') : '새로 가져올 북마크가 없어요';
+      const msg = r.added ? `북마크 ${r.added}개를 가져왔어요` + (r.bar ? ` (북마크 줄에 ${r.bar}개)` : '') + (r.dup ? ` · 이미 있는 ${r.dup}개는 뺐어요` : '') : '새로 가져올 북마크가 없어요';
       this.sendToShell('toast', msg);
       return { ok: true, message: msg };
     } catch (err) {
@@ -384,7 +507,6 @@ class VaultUi {
     this.win.once('ready-to-show', () => this.win && this.win.show());
     this.win.on('closed', () => {
       this.win = null;
-      this.vault.phoneCheck = null;
     });
   }
 
@@ -419,19 +541,13 @@ class VaultUi {
     handle('v:bm:export', () => this.exportHtmlDialog(this.win));
 
     handle('v:lock:state', () => v.lockState());
-    handle('v:phone:start', async () => {
-      const r = await v.phoneStart();
-      if (r.provider === 'portone') {
-        const done = await this.runPortone(r);
-        if (!done.ok) throw new Error(done.message || '본인인증을 마치지 못했어요');
-        return { provider: 'portone', state: await v.phoneConfirm() };
-      }
-      return { provider: 'test', testCode: r.testCode, expiresIn: r.expiresIn };
-    });
-    handle('v:phone:confirm', (code) => v.phoneConfirm(String(code || '')));
-    handle('v:pc:hello', () => v.pcHello());
     handle('v:pc:pin', (pin) => v.pcPin(String(pin || '')));
-    handle('v:pin:set', (req) => v.setPin({ pin: String(req?.pin || ''), current: String(req?.current || '') }));
+    handle('v:lock:mode', (req) => v.setLockMode({ mode: String(req?.mode || ''), pin: String(req?.pin || ''), current: String(req?.current || '') }));
+    // [이 사이트 로그인 추가]에 미리 넣을 지금 탭의 사이트(https 웹 탭만)
+    handle('v:current-site', () => {
+      const t = this.tabs.active();
+      return t && t.kind === 'web' ? v.siteOf(t.url || '') : null;
+    });
     handle('v:lock:now', () => v.lockNow());
 
     handle('v:pw:list', () => v.loginList());
@@ -480,44 +596,6 @@ class VaultUi {
       return { saved: path.basename(filePath) };
     });
   }
-
-  // ---------- 포트원 본인인증 창 (업체 계약 뒤 ERP가 portone 방식으로 바뀌면 쓰임) ----------
-  // 이 작업 환경에서는 실제 업체 창을 열어 볼 수 없어 시험하지 못했다.
-  runPortone(params) {
-    return new Promise((resolve) => {
-      if (this.idvWin && !this.idvWin.isDestroyed()) this.idvWin.close();
-      const ses = session.fromPartition('idv-temp'); // 저장하지 않는 세션
-      const w = new BrowserWindow({
-        width: 520,
-        height: 720,
-        parent: this.win || this.getWindow() || undefined,
-        modal: !!this.win,
-        title: '휴대폰 본인인증',
-        autoHideMenuBar: true,
-        webPreferences: { preload: path.join(__dirname, '..', 'preload', 'idv-preload.js'), contextIsolation: true, sandbox: true, session: ses },
-      });
-      this.idvWin = w;
-      let settled = false;
-      const finish = (r) => {
-        if (settled) return;
-        settled = true;
-        ipcMain.removeListener('idv:done', onDone);
-        if (!w.isDestroyed()) w.close();
-        resolve(r);
-      };
-      const onDone = (event, r) => {
-        if (event.sender !== w.webContents) return;
-        finish(r && r.ok ? { ok: true } : { ok: false, message: String((r && r.message) || '본인인증을 마치지 못했어요').slice(0, 200) });
-      };
-      ipcMain.on('idv:done', onDone);
-      // 업체 창이 띄우는 팝업은 같은 세션의 https 창으로만 허용
-      w.webContents.setWindowOpenHandler(({ url }) => (/^https:\/\//.test(url) ? { action: 'allow', overrideBrowserWindowOptions: { parent: w, autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, session: ses } } } : { action: 'deny' }));
-      w.on('closed', () => finish({ ok: false, message: '본인인증 창을 닫았어요' }));
-      w.loadFile(path.join(__dirname, '..', 'renderer', 'idv.html'), {
-        query: { storeId: String(params.storeId || ''), channelKey: String(params.channelKey || ''), id: String(params.identityVerificationId || '') },
-      });
-    });
-  }
 }
 
 function frameAlive(frame) {
@@ -526,6 +604,15 @@ function frameAlive(frame) {
   } catch {
     return false;
   }
+}
+
+function findNode(node, id) {
+  if (node.id === id) return node;
+  for (const c of node.children || []) {
+    const hit = findNode(c, id);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function menuLabel(s) {

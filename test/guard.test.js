@@ -6,7 +6,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const G = require('../src/main/guard');
 const { GuardService } = require('../src/main/guard-service');
-const { panesFrom, splitRects, DEFAULT_PANES } = require('../src/main/portal');
 
 test('역할 고르기와 기본값', () => {
   assert.equal(G.roleOf(null), null);
@@ -163,13 +162,4 @@ test('자리 비움 로그아웃은 한 번만', async () => {
   st.idle = 400;
   await g.tick();
   assert.equal(log.filter((x) => x === 'clearErp').length, 2, '다시 쓰다가 또 비우면 다시');
-});
-
-test('오른쪽 창: 구글·네이버 기본, 위아래 나누기', () => {
-  assert.deepEqual(panesFrom({}).map((p) => p.name), ['구글', '네이버']);
-  assert.equal(panesFrom({ portalPanes: [{ name: 'A', url: 'http://a' }, { name: 'B', url: 'https://b' }] }), DEFAULT_PANES, 'https 두 개가 아니면 기본값');
-  assert.deepEqual(panesFrom({ portalPanes: [{ name: 'A', url: 'https://a/' }, { name: 'B', url: 'https://b/' }] }).map((p) => p.url), ['https://a/', 'https://b/']);
-  const [top, bottom] = splitRects({ x: 600, y: 84, width: 440, height: 800 });
-  assert.deepEqual(top, { x: 600, y: 114, width: 440, height: 370 });
-  assert.deepEqual(bottom, { x: 600, y: 514, width: 440, height: 370 });
 });

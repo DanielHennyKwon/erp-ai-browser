@@ -3,7 +3,8 @@
 // 페이지의 스크립트와 떨어진 공간(격리된 세계)에서 돈다. 페이지는 이 코드와 통로를 볼 수 없다.
 //  - 비밀번호 칸이 보이면 메인에 알린다(저장된 로그인이 있으면 [채우기]를 띄우려고).
 //  - 로그인 폼을 보낼 때 아이디·비밀번호를 메인에 넘긴다(저장할지 묻는 데만 쓰고, 묻기 전에는 저장하지 않는다).
-//  - 사용자가 [채우기]를 누르면 메인이 보낸 값을 칸에 넣는다.
+//  - 사용자가 [채우기]·[보관함]을 누르거나, 아이디·비밀번호 칸을 처음 누르면(0.6.3) 메인이 보낸 값을 칸에 넣는다.
+//    칸을 눌렀을 때는 빈 칸에만 넣는다. 저장된 계정이 여럿이면 메인이 고르게 한다.
 // 어느 사이트인지는 페이지가 말하는 값이 아니라 메인이 프레임 주소로 정한다.
 const { ipcRenderer } = require('electron');
 
@@ -104,7 +105,39 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-// [채우기]: 사용자가 셸에서 누른 뒤 메인이 이 프레임으로만 보낸다.
+// 아이디·비밀번호 칸을 누르면(0.6.3): 칸이 비어 있을 때 한 번 알린다. 채울지는 메인이 정한다.
+let focusSentAt = 0;
+let focusTarget = null;
+function loginFieldFor(el) {
+  if (!el || el.tagName !== 'INPUT' || !visible(el)) return null;
+  const type = (el.getAttribute('type') || '').toLowerCase();
+  if (type === 'password') return { pw: el, user: userFieldFor(el) };
+  if (!USER_TYPES.has(type)) return null;
+  const pw = passwordFields().find((p) => userFieldFor(p) === el);
+  if (pw) return { pw, user: el };
+  // 아이디를 먼저 받고 다음 화면에서 비밀번호를 받는 사이트
+  if (/username|email/i.test(el.getAttribute('autocomplete') || '') || /^(id|user(name)?|login(id)?|email|userid|loginid|mb_id)$/i.test(el.name || el.id || '')) return { pw: null, user: el };
+  return null;
+}
+document.addEventListener(
+  'focusin',
+  (e) => {
+    try {
+      const f = loginFieldFor(e.target);
+      if (!f) return;
+      if ((f.pw && f.pw.value) || (f.user && f.user.value)) return;
+      if (Date.now() - focusSentAt < 3000) return;
+      focusSentAt = Date.now();
+      focusTarget = e.target;
+      ipcRenderer.send('vault:field-focus', { hasPassword: !!f.pw });
+    } catch {
+      /* 무시 */
+    }
+  },
+  true,
+);
+
+// [채우기]: 사용자가 셸에서 누른 뒤(또는 칸을 누른 뒤) 메인이 이 프레임으로만 보낸다.
 function setValue(el, v) {
   const proto = Object.getPrototypeOf(el);
   const d = Object.getOwnPropertyDescriptor(proto, 'value') || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
@@ -114,12 +147,15 @@ function setValue(el, v) {
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }
-ipcRenderer.on('vault:fill', (_e, data) => {
-  const pw = passwordFields()[0];
-  if (!pw || !data) return;
-  const user = userFieldFor(pw);
-  if (user && data.username) setValue(user, String(data.username));
-  setValue(pw, String(data.password || ''));
+ipcRenderer.on('vault:fill', (_e, data, opts) => {
+  if (!data) return;
+  const onlyEmpty = !!(opts && opts.onlyEmpty);
+  const focused = focusTarget && focusTarget.isConnected ? loginFieldFor(focusTarget) : null;
+  const pw = (focused && focused.pw) || passwordFields()[0] || null;
+  const user = pw ? userFieldFor(pw) : focused && focused.user;
+  if (!pw && !user) return;
+  if (user && data.username && !(onlyEmpty && user.value)) setValue(user, String(data.username));
+  if (pw && !(onlyEmpty && pw.value)) setValue(pw, String(data.password || ''));
   lastSent = `${data.username || ''}\u0000${data.password || ''}`; // 채운 값을 그대로 보내면 다시 묻지 않게
   lastSentAt = Date.now() + 60000;
 });

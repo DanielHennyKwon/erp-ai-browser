@@ -20,14 +20,13 @@ const EG = require('./erp-guide');
 const AT = require('./asset-tax');
 const G = require('./guard');
 const { GuardService } = require('./guard-service');
-const { PortalPanel } = require('./portal');
+const ST = require('./start-tabs');
 const { windowsHello } = require('./vault/reauth');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
-const TOP_HEIGHT = 84; // 탭 줄 36 + 도구 줄 48 (renderer/shell.css와 맞출 것)
+const TOP_HEIGHT = 114; // 탭 줄 36 + 도구 줄 48 + 북마크 줄 30 (renderer/shell.css --top-h와 맞출 것)
 const SIDEBAR_WIDTH = 400;
-const PORTAL_WIDTH = 440; // 오른쪽 구글·네이버 창 (renderer/shell.css --portal-w와 맞출 것)
 
 let win = null;
 let shellView = null;
@@ -38,11 +37,9 @@ let erpWatcher = null;
 let agent = null; // 지금 돌고 있는 맡기기(한 번에 하나)
 let vault = null; // 북마크·비밀번호 보관함(ERP 사용자별, 이 PC에만 암호화)
 let vaultUi = null;
-let portal = null; // 오른쪽 구글·네이버 창
 let guard = null; // 로그인 상태 보호(자리 비움·다시 로그인)
-let lastPortalWidth = -1;
 
-// 화면 배치 기억(이 PC): 오른쪽 구글·네이버 창을 켜 둘지
+// 화면 배치 기억(이 PC): 시작할 때 구글·네이버 탭을 열지
 function uiFile() {
   return path.join(app.getPath('userData'), 'ui.json');
 }
@@ -142,15 +139,6 @@ function createWindow() {
       else tabs.open(url, { fromKind: tabs.active() ? tabs.active().kind : 'erp' });
     },
   });
-  portal = new PortalPanel({
-    window: win,
-    config,
-    tabs,
-    onChange: (st) => {
-      sendToShell('portal', st);
-      layout();
-    },
-  });
   vaultUi.setupShellIpc(handleShell);
   vaultUi.setupTabIpc();
   vaultUi.setupManagerIpc();
@@ -167,7 +155,7 @@ function createWindow() {
     tabs.activate(erp.id);
     startErpWatcher(erp);
     startGuard();
-    portal.setOpen(readUi().portalOpen !== false); // 처음에는 켜 둠
+    if (startTabsOn()) openStartTabs({ activate: false }); // ERP 화면은 그대로 두고 옆에 탭으로
     layout();
   });
   layout();
@@ -206,13 +194,48 @@ function layout() {
   shellView.setBounds({ x: 0, y: 0, width, height });
   const side = sidebarOpen ? SIDEBAR_WIDTH : 0;
   const top = TOP_HEIGHT + (vaultUi ? vaultUi.barHeight() : 0); // 알림 줄(비밀번호 저장·채우기)이 뜨면 그만큼 내림
-  const pw = portal && portal.open ? Math.min(PORTAL_WIDTH, Math.max(0, width - side - 360)) : 0;
-  tabs.setContentBounds({ x: 0, y: top, width: Math.max(100, width - side - pw), height: Math.max(100, height - top) });
-  if (portal) portal.setBounds({ x: width - side - pw, y: top, width: pw, height: Math.max(100, height - top) });
-  if (pw !== lastPortalWidth) {
-    lastPortalWidth = pw;
-    sendToShell('portal-width', pw); // 셸이 같은 자리에 머리 줄을 그림
+  tabs.setContentBounds({ x: 0, y: top, width: Math.max(100, width - side), height: Math.max(100, height - top) });
+}
+
+// ---------- 구글·네이버 탭 ----------
+// 0.6.2의 오른쪽 창 설정(portalOpen)이 있으면 그대로 따른다.
+function startTabsOn() {
+  const ui = readUi();
+  if (typeof ui.startTabs === 'boolean') return ui.startTabs;
+  return ui.portalOpen !== false;
+}
+
+// 없는 것만 새 탭으로 연다. focus: 열거나 찾은 첫 탭으로 간다.
+function openStartTabs({ activate = false, only = null } = {}) {
+  if (!tabs || tabs.lockMode !== 'none') return;
+  let first = null;
+  for (const p of ST.startTabsFrom(config)) {
+    if (only && p.url !== only) continue;
+    let t = ST.findTabFor(Array.from(tabs.tabs.values()), p.url);
+    if (!t) t = tabs.createWebTab(p.url, { activate: false });
+    if (!first) first = t;
   }
+  if (activate && first) tabs.activate(first.id);
+}
+
+function startTabsMenu(pos) {
+  if (!win) return;
+  const list = ST.startTabsFrom(config);
+  const items = [
+    { label: `${list.map((p) => p.name).join('·')} 탭 열기`, click: () => openStartTabs({ activate: true }) },
+    ...list.map((p) => ({ label: `${p.name}로 가기`, click: () => openStartTabs({ activate: true, only: p.url }) })),
+    { type: 'separator' },
+    {
+      label: '시작할 때 이 탭들도 열기',
+      type: 'checkbox',
+      checked: startTabsOn(),
+      click: (item) => {
+        writeUi({ startTabs: !!item.checked });
+        sendToShell('toast', item.checked ? '다음부터 시작할 때 구글·네이버 탭도 열어요' : '다음부터 시작할 때는 ERP 탭만 열어요');
+      },
+    },
+  ];
+  Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(Number(pos?.x) || 0), y: Math.round(Number(pos?.y) || 0) });
 }
 
 function toggleSidebar() {
@@ -238,11 +261,11 @@ async function clearErpLogin() {
   }
 }
 
-// 일반 탭을 모두 닫고 일반 탭 로그인(쿠키·저장소)을 지운다. 구글·네이버 창은 첫 화면으로.
+// 일반 탭을 모두 닫고 일반 탭 로그인(쿠키·저장소)을 지운다. 구글·네이버 탭은 켜 두었으면 첫 화면으로 다시 연다.
 async function clearWebLogins() {
   tabs.closeAllWeb();
   await session.fromPartition(WEB_PARTITION).clearStorageData();
-  if (portal) portal.reset();
+  if (startTabsOn() && tabs.lockMode === 'none') openStartTabs({ activate: false });
 }
 
 // ---------- 로그인 상태 보호 ----------
@@ -254,7 +277,6 @@ function startGuard() {
     currentUserId: () => (erpWatcher ? erpWatcher.confirmedUserId() : null),
     setLockMode: (mode) => {
       tabs.setLockMode(mode);
-      if (portal) portal.setHidden(mode !== 'none');
       if (vaultUi && mode !== 'none') vaultUi.onTabs(); // 알림 줄 정리
       layout();
     },
@@ -339,13 +361,9 @@ function setupIpc() {
     sendToShell('toast', 'ERP 로그인 정보를 지웠습니다.');
   });
 
-  // 오른쪽 구글·네이버 창
-  on('portal:toggle', () => {
-    portal.setOpen(!portal.open);
-    writeUi({ portalOpen: portal.open });
-    layout();
-  });
-  on('portal:action', (req) => portal.action(Number(req?.pane), String(req?.action || '')));
+  // 구글·네이버 탭(0.6.3)
+  on('start-tabs:open', () => openStartTabs({ activate: true }));
+  on('start-tabs:menu', (pos) => startTabsMenu(pos));
 
   // 로그인 상태 보호(자리 비움·다시 로그인)
   handle('guard:get', () => guard.view());
