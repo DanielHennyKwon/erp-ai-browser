@@ -1,0 +1,51 @@
+:root { --line: #dcdfe6; --muted: #6b7180; --text: #1f2330; --ai: #7c3aed; --ai-bg: #f3edff; --danger: #dc2626; --ok: #047857; --ok-bg: #e7f7ef; --warn-bg: #fff6e0; --warn: #8a5a00; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Segoe UI", sans-serif; font-size: 13px; color: var(--text); }
+body { display: flex; }
+button { font: inherit; color: inherit; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 5px 11px; cursor: pointer; }
+button:hover { background: #f4f5f9; }
+button:disabled { color: #b8bcc6; cursor: default; }
+button.pri { background: linear-gradient(135deg, #7c3aed, #a855f7); color: #fff; border: 0; font-weight: 600; }
+button.danger { color: var(--danger); border-color: #f3b4b4; }
+button.sm { padding: 2px 8px; font-size: 12px; }
+input { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; }
+input:focus { outline: none; border-color: #b9a4f5; box-shadow: 0 0 0 3px #7c3aed1f; }
+#nav { width: 190px; background: #f7f7fb; border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 4px; }
+.brand { font-size: 15px; padding: 4px 8px 12px; }
+.nav-btn { text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 8px; }
+.nav-btn.on { background: var(--ai-bg); color: var(--ai); font-weight: 700; }
+.who { margin-top: 12px; padding: 0 8px; color: var(--muted); font-size: 12px; }
+.foot { margin-top: auto; padding: 8px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+#main { flex: 1; overflow: auto; padding: 18px 22px; }
+h2 { margin: 0 0 4px; font-size: 17px; }
+.sub { color: var(--muted); margin: 0 0 14px; }
+.bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+.sp { flex: 1; }
+.card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; background: #fff; }
+.card h3 { margin: 0 0 6px; font-size: 14px; }
+.warn { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 8px 10px; margin: 8px 0; line-height: 1.5; }
+.okbox { background: var(--ok-bg); color: var(--ok); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.muted { color: var(--muted); }
+.step { display: flex; gap: 10px; align-items: flex-start; }
+.step .num { width: 22px; height: 22px; border-radius: 50%; background: var(--ai-bg); color: var(--ai); display: flex; align-items: center; justify-content: center; font-weight: 700; flex: none; }
+.step.done .num { background: var(--ok-bg); color: var(--ok); }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.code { font-size: 18px; letter-spacing: 3px; font-weight: 700; }
+ul.tree { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+ul.tree li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #eef0f4; min-height: 36px; }
+ul.tree li:last-child { border-bottom: 0; }
+ul.tree li:hover { background: #fafafe; }
+ul.tree .t { flex: 1; min-width: 0; overflow: hidden; }
+ul.tree .t b { font-weight: 600; }
+ul.tree .u { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ul.tree .acts { display: none; gap: 4px; }
+ul.tree li:hover .acts, ul.tree li.editing .acts { display: flex; }
+ul.tree li.editing { flex-wrap: wrap; }
+ul.tree li.editing input { flex: 1; min-width: 160px; }
+a.open { color: var(--ai); cursor: pointer; text-decoration: none; }
+table { width: 100%; border-collapse: collapse; border: 1px solid var(--line); border-radius: 10px; }
+th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid #eef0f4; vertical-align: middle; }
+th { background: #f7f7fb; font-weight: 600; font-size: 12px; color: var(--muted); }
+td.pw { font-family: Consolas, monospace; }
+.empty { padding: 30px; text-align: center; color: var(--muted); }
+#toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1f2330; color: #fff; padding: 9px 16px; border-radius: 10px; max-width: 80%; }

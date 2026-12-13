@@ -145,6 +145,12 @@ class ErpWatcher {
     clearInterval(this.timer);
   }
 
+  // 서버가 확인해 준 로그인일 때만 사용자 id (보관함을 고를 때 씀)
+  confirmedUserId() {
+    if (!this.session || !this.session.loggedIn || !this.identity || !this.identity.ok) return null;
+    return this.session.userId || jwtSub(this.session.accessToken);
+  }
+
   // 지금 회사 id (AI 요청에 실어 보냄)
   companyId() {
     return this.identity && this.identity.ok && this.identity.company ? this.identity.company.id : this.session?.company || null;

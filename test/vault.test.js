@@ -1,0 +1,384 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const B = require('../src/main/vault/bookmarks');
+const L = require('../src/main/vault/logins');
+const { ProfileStore, profileKey, hashPin, checkPin, pinProblem, makeSafeStorageCipher } = require('../src/main/vault/store');
+const { VaultLock } = require('../src/main/vault/lock');
+const reauth = require('../src/main/vault/reauth');
+const { findBrowserProfiles } = require('../src/main/vault/browsers');
+const { VaultService } = require('../src/main/vault');
+
+// 시험용 암호화: 뒤집기 + 표시(진짜 암호는 Electron safeStorage가 맡음)
+const fakeCipher = {
+  available: () => true,
+  describe: () => '시험',
+  encrypt: (t) => Buffer.concat([Buffer.from('EAV1'), Buffer.from(t, 'utf8').reverse()]),
+  decrypt: (b) => Buffer.from(b.subarray(4)).reverse().toString('utf8'),
+};
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'erpai-vault-'));
+
+const CHROME_HTML = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+<TITLE>Bookmarks</TITLE>
+<H1>Bookmarks</H1>
+<DL><p>
+    <DT><H3 ADD_DATE="1700000000" PERSONAL_TOOLBAR_FOLDER="true">북마크바</H3>
+    <DL><p>
+        <DT><A HREF="https://www.hometax.go.kr/" ADD_DATE="1700000001">홈택스 &amp; 세금</A>
+        <DT><H3>은행</H3>
+        <DL><p>
+            <DT><A HREF="https://bank.example.com/">은행 A</A>
+            <DT><A HREF="javascript:alert(1)">나쁜 것</A>
+        </DL><p>
+    </DL><p>
+    <DT><A HREF="https://naver.com/">네이버</A>
+</DL><p>`;
+
+test('북마크 HTML 읽기: 폴더 구조, 글자 풀기, 위험한 주소 버리기', () => {
+  const r = B.parseBookmarkHtml(CHROME_HTML);
+  assert.equal(r.urls, 3);
+  assert.equal(r.skipped, 1);
+  const bar = r.folder.children[0];
+  assert.equal(bar.type, 'folder');
+  assert.equal(bar.title, '북마크바');
+  assert.equal(bar.children[0].title, '홈택스 & 세금');
+  assert.equal(bar.children[0].addDate, 1700000001000);
+  assert.equal(bar.children[1].title, '은행');
+  assert.equal(bar.children[1].children.length, 1);
+  assert.equal(r.folder.children[1].url, 'https://naver.com/');
+  assert.throws(() => B.parseBookmarkHtml('<html>그냥 글</html>'));
+});
+
+test('북마크 HTML 쓰기 → 다시 읽기가 같다', () => {
+  const tree = B.emptyTree();
+  const r = B.parseBookmarkHtml(CHROME_HTML);
+  B.mergeImported(tree, r.folder, { title: '가져옴 <시험>' });
+  B.addBookmark(tree, { title: '"따옴표" & <꺾쇠>', url: 'https://a.example/?q=1&x=2' });
+  const html = B.toBookmarkHtml(tree);
+  assert.match(html, /^<!DOCTYPE NETSCAPE-Bookmark-file-1>/);
+  assert.match(html, /&quot;따옴표&quot; &amp; &lt;꺾쇠&gt;/);
+  const back = B.parseBookmarkHtml(html);
+  assert.deepEqual(
+    B.flatten({ root: back.folder }).map((x) => [x.type, x.title, x.url, x.depth]),
+    B.flatten(tree).map((x) => [x.type, x.title, x.url, x.depth]),
+  );
+});
+
+test('크롬 Bookmarks(JSON) 읽기와 시각 변환', () => {
+  const json = JSON.stringify({
+    roots: {
+      bookmark_bar: { type: 'folder', name: 'Bookmarks bar', children: [{ type: 'url', name: '구글', url: 'https://google.com/', date_added: '13345000000000000' }, { type: 'url', name: 'x', url: 'chrome://settings' }] },
+      other: { type: 'folder', name: 'Other', children: [{ type: 'folder', name: '업무', children: [{ type: 'url', name: 'ERP', url: 'https://erp.example/' }] }] },
+      synced: { type: 'folder', name: 'Mobile', children: [] },
+    },
+  });
+  const r = B.parseChromeBookmarks(json, '크롬 · 기본');
+  assert.equal(r.urls, 2);
+  assert.equal(r.skipped, 1);
+  assert.deepEqual(r.folder.children.map((c) => c.title), ['북마크바', '기타 북마크']);
+  assert.ok(B.chromeTimeToMs('13345000000000000') > Date.UTC(2023, 0, 1));
+});
+
+test('가져오기 합치기: 이미 있는 주소는 빼고 날짜 폴더에 넣기', () => {
+  const tree = B.emptyTree();
+  B.addBookmark(tree, { title: '네이버', url: 'https://naver.com/' });
+  const r = B.mergeImported(tree, B.parseBookmarkHtml(CHROME_HTML).folder, { title: '가져온 북마크' });
+  assert.equal(r.added, 2);
+  assert.equal(r.dup, 1);
+  const again = B.mergeImported(tree, B.parseBookmarkHtml(CHROME_HTML).folder, { title: '또' });
+  assert.equal(again.added, 0);
+  assert.equal(tree.root.children.length, 2);
+});
+
+test('북마크 고치기·옮기기·지우기', () => {
+  const tree = B.emptyTree();
+  const f = B.addFolder(tree, { title: '업무' });
+  const a = B.addBookmark(tree, { title: 'A', url: 'https://a.example/' });
+  B.addBookmark(tree, { title: 'B', url: 'https://b.example/' });
+  assert.equal(B.move(tree, a.id, { toFolderId: f.id }), true);
+  assert.equal(B.move(tree, f.id, { toFolderId: f.id }), false); // 제 안으로는 못 옮김
+  B.update(tree, a.id, { title: '에이', url: 'https://a2.example/' });
+  assert.throws(() => B.update(tree, a.id, { url: 'javascript:alert(1)' }));
+  assert.equal(B.findByUrl(tree, 'https://a2.example/').length, 1);
+  assert.equal(B.remove(tree, f.id), true);
+  assert.equal(B.count(tree.root).urls, 1);
+});
+
+test('로그인: 사이트 원점, www 같게 보기, 저장 판단', () => {
+  assert.equal(L.originOf('https://www.example.com:443/login?x=1'), 'https://www.example.com');
+  assert.equal(L.originOf('http://example.com/'), null);
+  assert.equal(L.originOf('http://example.com/', { allowHttp: true }), 'http://example.com');
+  assert.equal(L.sameSite('https://www.a.com', 'https://a.com'), true);
+  assert.equal(L.sameSite('https://a.com', 'https://evil-a.com'), false);
+  assert.equal(L.sameSite('https://a.com', 'http://a.com'), false);
+  const d = L.emptyList();
+  assert.equal(L.classify(d, { origin: 'https://a.com', username: 'kim', password: 'p1' }).kind, 'new');
+  assert.equal(L.upsert(d, { origin: 'https://a.com', username: 'kim', password: 'p1' }).action, 'added');
+  assert.equal(L.classify(d, { origin: 'https://www.a.com', username: 'kim', password: 'p1' }).kind, 'same');
+  assert.equal(L.classify(d, { origin: 'https://a.com', username: 'kim', password: 'p2' }).kind, 'update');
+  assert.equal(L.upsert(d, { origin: 'https://a.com', username: 'kim', password: 'p2' }).action, 'updated');
+  assert.equal(d.entries.length, 1);
+  // 잠긴 화면에는 개수만, 풀린 화면에도 비밀번호는 없음
+  assert.deepEqual(L.lockedView(d), { count: 1 });
+  assert.equal(JSON.stringify(L.unlockedView(d)).includes('p2'), false);
+});
+
+test('비밀번호 CSV: 크롬·파이어폭스 형식 읽기, 따옴표, 쓰기 후 다시 읽기', () => {
+  const chrome = 'name,url,username,password,note\r\na.com,https://a.com/,kim,"p,1""x",메모\r\nbad,ftp://x,u,p,\r\n';
+  const r = L.parsePasswordCsv(chrome);
+  assert.equal(r.items.length, 1);
+  assert.equal(r.skipped, 1);
+  assert.equal(r.items[0].password, 'p,1"x');
+  const ff = '"url","username","password","httpRealm"\n"https://b.com","lee","pw2",""\n';
+  assert.equal(L.parsePasswordCsv(ff).items[0].username, 'lee');
+  assert.throws(() => L.parsePasswordCsv('a,b\n1,2'));
+  const d = L.emptyList();
+  for (const it of r.items) L.upsert(d, it);
+  const back = L.parsePasswordCsv(L.toPasswordCsv(d));
+  assert.equal(back.items[0].password, 'p,1"x');
+  assert.equal(back.items[0].origin, 'https://a.com');
+});
+
+test('보관 파일: 암호화해 쓰고 읽기, 다른 열쇠면 풀지 않고 옆에 남기기', () => {
+  const dir = tmp();
+  const key = profileKey('https://x.supabase.co/', 'user-1');
+  assert.equal(key, profileKey('https://x.supabase.co', 'user-1'));
+  assert.notEqual(key, profileKey('https://x.supabase.co', 'user-2'));
+  const st = new ProfileStore({ baseDir: dir, key, cipher: fakeCipher });
+  st.write('logins', { secret: '비밀123' });
+  const raw = fs.readFileSync(path.join(dir, 'profiles', key, 'logins.enc'));
+  assert.equal(raw.includes(Buffer.from('비밀123')), false);
+  assert.deepEqual(st.read('logins', () => null), { secret: '비밀123' });
+  const other = new ProfileStore({ baseDir: dir, key, cipher: { ...fakeCipher, decrypt: () => { throw new Error('x'); } } });
+  assert.deepEqual(other.read('logins', () => ({ empty: true })), { empty: true });
+  assert.ok(fs.readdirSync(path.join(dir, 'profiles', key)).some((f) => f.includes('unreadable')));
+  const off = new ProfileStore({ baseDir: dir, key, cipher: { ...fakeCipher, available: () => false } });
+  assert.throws(() => off.write('logins', {}));
+});
+
+test('safeStorage 감싸기: 리눅스 basic_text는 못 쓰는 것으로', () => {
+  const ss = (backend) => ({ isEncryptionAvailable: () => true, getSelectedStorageBackend: () => backend, encryptString: (t) => Buffer.from(t), decryptString: (b) => b.toString() });
+  assert.equal(makeSafeStorageCipher(ss('basic_text'), { platform: 'linux' }).available(), false);
+  assert.equal(makeSafeStorageCipher(ss('basic_text'), { platform: 'linux', allowWeak: true }).available(), true);
+  assert.equal(makeSafeStorageCipher(ss('gnome_libsecret'), { platform: 'linux' }).available(), true);
+  const c = makeSafeStorageCipher(ss('x'), { platform: 'win32' });
+  assert.equal(c.decrypt(c.encrypt('안녕')), '안녕');
+});
+
+test('보관함 비밀번호: scrypt 확인과 쉬운 비밀번호 거절', () => {
+  const rec = hashPin('mango-77');
+  assert.equal(checkPin('mango-77', rec), true);
+  assert.equal(checkPin('mango-78', rec), false);
+  assert.ok(pinProblem('12345'));
+  assert.ok(pinProblem('111111'));
+  assert.ok(pinProblem('1234567890'));
+  assert.equal(pinProblem('mango-77'), null);
+});
+
+test('잠금 규칙: 시험용 휴대폰이면 PC 확인도, 5분 지나면 다시 잠김', () => {
+  let t = 1000000;
+  const lk = new VaultLock({ now: () => t });
+  const test1 = { phoneProvider: 'test', hasPhone: true };
+  const real = { phoneProvider: 'portone', hasPhone: true };
+  const nophone = { phoneProvider: 'portone', hasPhone: false };
+  assert.deepEqual(lk.requirements(test1), { phone: true, pc: true, phoneIsTest: true });
+  assert.deepEqual(lk.requirements(real), { phone: true, pc: false, phoneIsTest: false });
+  assert.deepEqual(lk.requirements(nophone), { phone: false, pc: true, phoneIsTest: false });
+  assert.equal(lk.canFill(), false);
+  lk.markPhone();
+  assert.equal(lk.canView(test1), false); // 시험용은 휴대폰만으로 안 열림
+  assert.equal(lk.canView(real), true);
+  lk.markPc();
+  assert.equal(lk.canView(test1), true);
+  assert.equal(lk.canFill(), true);
+  t += 4 * 60 * 1000;
+  lk.touch();
+  t += 4 * 60 * 1000;
+  assert.equal(lk.canView(test1), true); // 쓰는 동안은 연장
+  t += 6 * 60 * 1000;
+  assert.equal(lk.canView(test1), false);
+  assert.equal(lk.canFill(), true); // 채우기는 앱을 끌 때까지
+  lk.reset();
+  assert.equal(lk.canFill(), false);
+  for (let i = 0; i < 5; i++) lk.pinFailed();
+  assert.equal(lk.pinWaitSeconds(), 60);
+});
+
+test('Windows Hello 결과 읽기와 윈도가 아닐 때', async () => {
+  assert.deepEqual(reauth.parseHello('...\nRESULT:Verified'), { status: 'verified', detail: 'Verified' });
+  assert.equal(reauth.parseHello('RESULT:Canceled').status, 'canceled');
+  assert.equal(reauth.parseHello('AVAIL:NotConfiguredForUser').status, 'unavailable');
+  assert.equal(reauth.parseHello('AVAIL:Available').status, 'available');
+  assert.equal(reauth.parseHello('').status, 'error');
+  assert.equal((await reauth.windowsHello({ platform: 'linux' })).status, 'unavailable');
+  // 윈도에서는 PowerShell을 정해진 경로로, 창 없이 부른다
+  let called = null;
+  const r = await reauth.windowsHello({ platform: 'win32', execFileImpl: (exe, args, opts, cb) => { called = { exe, args, opts }; cb(null, 'RESULT:Verified\n'); } });
+  assert.equal(r.status, 'verified');
+  assert.match(called.exe, /System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/);
+  assert.equal(called.opts.windowsHide, true);
+  assert.ok(called.args.includes('-EncodedCommand'));
+  assert.equal(reauth.maskPhone('01012345678'), '010-****-5678');
+});
+
+test('설치된 브라우저 북마크 찾기(크롬·엣지·웨일)', () => {
+  const home = tmp();
+  const local = path.join(home, 'Local');
+  const chrome = path.join(local, 'Google', 'Chrome', 'User Data');
+  fs.mkdirSync(path.join(chrome, 'Default'), { recursive: true });
+  fs.mkdirSync(path.join(chrome, 'Profile 2'), { recursive: true });
+  fs.writeFileSync(path.join(chrome, 'Default', 'Bookmarks'), '{}');
+  fs.writeFileSync(path.join(chrome, 'Profile 2', 'Bookmarks'), '{}');
+  fs.writeFileSync(path.join(chrome, 'Local State'), JSON.stringify({ profile: { info_cache: { 'Profile 2': { name: '회사' } } } }));
+  const whale = path.join(local, 'Naver', 'Naver Whale', 'User Data', 'Default');
+  fs.mkdirSync(whale, { recursive: true });
+  fs.writeFileSync(path.join(whale, 'Bookmarks'), '{}');
+  const found = findBrowserProfiles({ platform: 'win32', env: { LOCALAPPDATA: local }, home });
+  assert.deepEqual(found.map((f) => f.label), ['크롬 · 기본', '크롬 · 회사', '웨일 · 기본']);
+});
+
+// ---------- 보관함 전체 흐름(가짜 ERP 서버) ----------
+function fakeErp({ provider = 'test', phone = '01012345678' } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, opts = {}) => {
+    calls.push({ url, opts });
+    const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+    if (url.includes('/rest/v1/profiles')) return json([{ name: '권회계사', phone, identity_verified_at: '2026-12-01' }]);
+    if (url.endsWith('/functions/v1/identity')) {
+      const b = JSON.parse(opts.body);
+      if (b.action === 'config') return json({ provider });
+      if (b.action === 'start') return json({ check_id: 'c1', provider, test_code: '123456', expires_in: 300 });
+      if (b.action === 'confirm') return b.code === '123456' ? json({ ok: true, check_id: 'c1', name: '권회계사', phone: b.code === '123456' ? phone : '01099999999', provider }) : json({ error: '인증번호가 맞지 않아요' }, 400);
+    }
+    return json({ error: 'no' }, 404);
+  };
+  return { fetchImpl, calls };
+}
+
+function service({ provider, platform = 'linux', helloStatus = 'unavailable', phone } = {}) {
+  const erp = fakeErp({ provider, phone });
+  const session = { loggedIn: true, accessToken: 'h.' + Buffer.from(JSON.stringify({ sub: 'u1' })).toString('base64') + '.s', userId: 'u1' };
+  const v = new VaultService({
+    baseDir: tmp(),
+    config: { erpSupabaseUrl: 'https://x.supabase.co', erpPublishableKey: 'pk' },
+    cipher: fakeCipher,
+    getSession: () => session,
+    fetchImpl: erp.fetchImpl,
+    platform,
+    hello: async ({ mode }) => ({ status: mode === 'check' ? (helloStatus === 'verified' ? 'available' : helloStatus) : helloStatus }),
+    browserOpts: { platform: 'win32', env: { LOCALAPPDATA: '/nonexistent' }, home: '/nonexistent' },
+  });
+  return { v, session, erp };
+}
+
+test('보관함: ERP 로그인 확인 전에는 닫혀 있고, 사람마다 따로', () => {
+  const { v, session } = service();
+  assert.equal(v.status().ready, false);
+  v.setUser(session, null); // 서버 확인 전
+  assert.equal(v.status().ready, false);
+  v.setUser(session, { ok: true, userName: '권회계사' });
+  assert.equal(v.status().ready, true);
+  v.toggleBookmark({ url: 'https://a.example/', title: 'A' });
+  assert.equal(v.isBookmarked('https://a.example/'), true);
+  v.setUser({ loggedIn: true, userId: 'u2', accessToken: 'x' }, { ok: true, userName: '직원' });
+  assert.equal(v.isBookmarked('https://a.example/'), false);
+  v.setUser(session, { ok: true });
+  assert.equal(v.isBookmarked('https://a.example/'), true);
+  v.setUser({ loggedIn: false }, null);
+  assert.equal(v.status().ready, false);
+});
+
+test('보관함: 시험용 휴대폰 + 보관함 비밀번호로 열기, 잠겨 있으면 목록 못 봄', async () => {
+  const { v, session, erp } = service({ provider: 'test' });
+  v.setUser(session, { ok: true });
+  // 보관함 비밀번호 없이는 처음 저장을 막는다
+  const p = v.captured({ url: 'https://shop.example/login', username: 'kim', password: 's3cret!' });
+  assert.equal(p.kind, 'new');
+  await assert.rejects(v.saveCaptured(p), /보관함 비밀번호/);
+  assert.equal((await v.setPin({ pin: 'mango-77' })).ok, true);
+  assert.equal(await v.saveCaptured(p), 'added');
+  assert.equal(v.captured({ url: 'https://shop.example/x', username: 'kim', password: 's3cret!' }), null); // 같으면 안 물음
+  assert.equal(v.captured({ url: 'http://shop.example/x', username: 'kim', password: 'zz' }), null); // http는 안 받음
+
+  v.lockNow();
+  let st = await v.lockState();
+  assert.equal(st.unlocked, false);
+  assert.equal(st.needPhone, true);
+  assert.equal(st.needPc, true);
+  assert.equal(st.phoneIsTest, true);
+  assert.equal(st.phoneMasked, '010-****-5678');
+  await assert.rejects(v.loginList(), /잠겨/);
+  await assert.rejects(v.reveal('x'), /잠겨/);
+
+  const s = await v.phoneStart();
+  assert.equal(s.testCode, '123456');
+  const startCall = erp.calls.find((c) => c.url.endsWith('/identity') && JSON.parse(c.opts.body).action === 'start');
+  assert.equal(JSON.parse(startCall.opts.body).phone, '01012345678'); // ERP 계정 번호로 고정
+  await assert.rejects(v.phoneConfirm('000000'), /맞지 않/);
+  await v.phoneConfirm('123456');
+  st = await v.lockState();
+  assert.equal(st.unlocked, false); // 시험용이라 PC 확인도 필요
+  assert.equal(v.pcPin('wrong-pin').ok, false);
+  assert.equal(v.pcPin('mango-77').ok, true);
+  st = await v.lockState();
+  assert.equal(st.unlocked, true);
+  const list = await v.loginList();
+  assert.equal(list.entries.length, 1);
+  assert.equal(JSON.stringify(list).includes('s3cret!'), false);
+  assert.equal(await v.reveal(list.entries[0].id), 's3cret!');
+  // 비밀번호는 ERP 서버로 보내지 않았다
+  assert.equal(erp.calls.some((c) => String(c.opts.body || '').includes('s3cret!')), false);
+});
+
+test('보관함: 채우기는 본인 확인 뒤, 같은 사이트에만', async () => {
+  const { v, session } = service({ provider: 'test' });
+  v.setUser(session, { ok: true });
+  await v.setPin({ pin: 'mango-77' });
+  v.lock.reset();
+  v.user.logins = L.sanitizeList({ entries: [{ origin: 'https://www.shop.example', username: 'kim', password: 'pw1' }] });
+  let offer = v.fillOffer('https://shop.example/login');
+  assert.equal(offer.count, 1);
+  assert.equal(offer.canFill, false);
+  assert.deepEqual(offer.accounts, []); // 확인 전에는 아이디도 안 보여 줌
+  const id = v.user.logins.entries[0].id;
+  assert.equal(v.fillValue(id, 'https://shop.example/login'), null);
+  v.pcPin('mango-77');
+  offer = v.fillOffer('https://shop.example/login');
+  assert.equal(offer.accounts[0].username, 'kim');
+  assert.deepEqual(v.fillValue(id, 'https://shop.example/login'), { username: 'kim', password: 'pw1' });
+  assert.equal(v.fillValue(id, 'https://evil.example/login'), null);
+  assert.equal(v.fillOffer('https://other.example/'), null);
+});
+
+test('보관함: 실제 휴대폰 인증(portone)이면 휴대폰만으로 열림, Windows Hello 쓰는 PC', async () => {
+  const { v, session } = service({ provider: 'portone', platform: 'win32', helloStatus: 'verified' });
+  v.setUser(session, { ok: true });
+  let st = await v.lockState();
+  assert.equal(st.pcMethod, 'hello');
+  assert.equal(st.needPc, false);
+  assert.equal(await v.saveBlocker(), null);
+  v.phoneCheck = { confirm: async () => ({ ok: true }) };
+  await v.phoneConfirm();
+  st = await v.lockState();
+  assert.equal(st.unlocked, true);
+  assert.equal((await v.pcHello()).ok, true);
+});
+
+test('보관함: CSV 가져오기·내보내기는 잠금 풀린 뒤만, 저장 안 할 사이트', async () => {
+  const { v, session } = service({ provider: 'test' });
+  v.setUser(session, { ok: true });
+  await assert.rejects(v.importPasswordCsv('name,url,username,password\na,https://a.com,u,p'), /잠겨/);
+  await v.setPin({ pin: 'mango-77' });
+  await v.phoneStart();
+  await v.phoneConfirm('123456');
+  const r = await v.importPasswordCsv('name,url,username,password\na,https://a.com,u,p\nb,https://b.com,v,q');
+  assert.deepEqual(r, { added: 2, updated: 0, same: 0, skipped: 0 });
+  assert.match(await v.exportPasswordCsv(), /https:\/\/b\.com\/,v,q/);
+  v.neverFor('https://c.com');
+  assert.equal(v.captured({ url: 'https://c.com/login', username: 'x', password: 'y' }), null);
+});
