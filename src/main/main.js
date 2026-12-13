@@ -4,7 +4,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
-const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage, powerMonitor, screen } = require('electron');
+const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage, powerMonitor, screen, Notification } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
 const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, uniqueName } = require('./policy');
 const { readPageText, askAI, askQuota } = require('./ai');
@@ -13,7 +13,8 @@ const { readTables, defaultFileName } = require('./tables');
 const { buildXlsx, parseMarkdownTables } = require('./xlsx');
 const { AgentRun } = require('./agent-run');
 const { VaultService } = require('./vault');
-const { makeSafeStorageCipher } = require('./vault/store');
+const { makeSafeStorageCipher, ProfileStore, profileKey } = require('./vault/store');
+const { RoutineBook } = require('./routines');
 const { VaultUi } = require('./vault-ui');
 const TG = require('./tax-guide');
 const RT = require('./tax-rates');
@@ -43,6 +44,10 @@ let vault = null; // 북마크·비밀번호 보관함(ERP 사용자별, 이 PC�
 let vaultUi = null;
 let guard = null; // 로그인 상태 보호(자리 비움·다시 로그인)
 let chatgpt = null; // 내 ChatGPT 구독 연결(0.7.0, ERP 사용자별, 이 PC에만)
+let routineCipher = null; // 업무 지시함(0.8.0): ERP 사용자별, 이 PC에만 암호화
+let routineBook = null;
+let routineUid = null;
+let routineRunning = null; // 지금 도는 세트 {id, name, reason, step, total}
 const CHATGPT_PARTITION = 'persist:chatgpt-login';
 
 // 화면 배치 기억(이 PC): 시작할 때 구글·네이버 탭을 열지
@@ -205,6 +210,7 @@ function startErpWatcher(erpTab) {
       sendToShell('erp-session', { state: info.state, label: info.label, confirmed: !!(erpWatcher && erpWatcher.confirmedUserId()) });
       if (info.note) sendToShell('toast', info.note);
       if (chatgpt) { const before = chatgpt.uid; chatgpt.setUser(erpWatcher ? erpWatcher.confirmedUserId() : null); if (before !== chatgpt.uid) sendChatGpt(); }
+      { const before = routineUid; routines(); if (before !== routineUid) sendRoutines(); }
       refreshQuota(); // 회사별 ERP AI 남은 사용량(0.6.6). 로그인·회사가 바뀌면 다시 묻는다.
       // 서버가 로그인을 확인해 준 사람의 보관함만 연다. 로그아웃·다른 사람이면 닫는다.
       if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
@@ -574,6 +580,7 @@ function setupIpc() {
   handle('ai:ask', async (req) => {
     const want = ['chat', 'summarize', 'explain_erp', 'compare', 'reconcile', 'tax_step'].includes(req?.mode) ? req.mode : 'chat';
     const userQ = String(req?.question || '').slice(0, 4000);
+    if (want === 'chat' && userQ.trim()) { const at = tabs.active(); rememberInstruction('ask', userQ, at ? at.view.webContents.getURL() : ''); }
     const fy = erpWatcher ? erpWatcher.fiscalYear() : null;
     const erp = tabs.erp();
     const read = (t, max) => readPageText(t.view.webContents, max, t.kind === 'erp' ? ERP_MAIN : '');
@@ -689,6 +696,7 @@ function setupIpc() {
     if (!t || !isWebUrl(t.view.webContents.getURL())) return { ok: false, message: '웹 페이지가 열린 탭에서 맡겨 주세요. 새 탭이면 먼저 주소를 열거나 검색해 주세요.' };
     agent = new AgentRun(agentDeps(), { goal, tabId: t.id, autoSafe: !!req?.autoSafe });
     agent.run().catch(() => {});
+    rememberInstruction('agent', goal, t.view.webContents.getURL());
     return { ok: true };
   });
   handle('agent:decide', (req) => {
@@ -709,6 +717,20 @@ function setupIpc() {
     if (agent && tabs.tabs.has(agent.tabId)) tabs.activate(agent.tabId);
   });
 
+  // 업무 지시함·루틴(0.8.0)
+  handle('routines:get', () => routinesState());
+  handle('routines:history-del', (id) => routineCall((b) => b.removeHistory(String(id || ''))));
+  handle('routines:history-clear', () => routineCall((b) => b.clearHistory()));
+  handle('routines:block-save', (req) => routineCall((b) => {
+    const h = req && req.fromHistory ? b.historyItem(req.fromHistory) : null;
+    b.saveBlock(h ? { name: h.text.slice(0, 30), text: h.text, mode: h.mode } : { id: req?.id, name: req?.name, text: req?.text, mode: req?.mode });
+  }));
+  handle('routines:block-del', (id) => routineCall((b) => b.removeBlock(String(id || ''))));
+  handle('routines:set-save', (req) => routineCall((b) => b.saveSet({ id: req?.id, name: req?.name, blockIds: req?.blockIds, trigger: req?.trigger, startUrl: req?.startUrl, enabled: !!req?.enabled })));
+  handle('routines:set-enable', (req) => routineCall((b) => b.setEnabled(String(req?.id || ''), !!req?.on)));
+  handle('routines:set-del', (id) => routineCall((b) => b.removeSet(String(id || ''))));
+  handle('routines:run', (id) => runRoutineSet(String(id || ''), 'manual'));
+
   handle('clip:copy', (text) => {
     clipboard.writeText(String(text || '').slice(0, 200000));
     return true;
@@ -718,6 +740,149 @@ function setupIpc() {
     if (savedFiles.has(p)) shell.showItemInFolder(p);
     return savedFiles.has(p);
   });
+}
+
+// ---------- 업무 지시함·루틴(0.8.0) ----------
+function routines() {
+  const uid = erpWatcher ? erpWatcher.confirmedUserId() : null;
+  if (!uid || !routineCipher || !routineCipher.available()) {
+    routineBook = null;
+    routineUid = null;
+    return null;
+  }
+  if (routineUid !== uid) {
+    const store = new ProfileStore({ baseDir: app.getPath('userData'), key: profileKey(config.erpSupabaseUrl || config.erpUrl, uid), cipher: routineCipher });
+    routineBook = new RoutineBook({ load: () => store.read('routines', () => null), save: (d) => store.write('routines', d) });
+    routineUid = uid;
+  }
+  return routineBook;
+}
+function routinesState() {
+  const b = routines();
+  if (!b) {
+    const msg = !erpConfirmed() ? 'ERP에 로그인하면 지시함을 쓸 수 있어요. 지시와 루틴은 ERP 사용자별로 이 PC에만 저장돼요.' : '이 PC에서는 암호화 저장을 쓸 수 없어 지시함을 쓸 수 없어요.';
+    return { ok: false, message: msg };
+  }
+  return { ok: true, ...b.snapshot(), running: routineRunning ? { id: routineRunning.id, name: routineRunning.name, step: routineRunning.step, total: routineRunning.total } : null };
+}
+function sendRoutines() {
+  sendToShell('routines', routinesState());
+}
+function hostOf(u) {
+  try {
+    return new URL(u).hostname;
+  } catch {
+    return '';
+  }
+}
+function rememberInstruction(mode, text, url) {
+  try {
+    const b = routines();
+    if (b) {
+      b.addHistory({ mode, text, host: hostOf(url) });
+      sendRoutines();
+    }
+  } catch {
+    /* 기록 실패는 일을 막지 않는다 */
+  }
+}
+function notify(title, body) {
+  sendToShell('toast', `${title}. ${body}`);
+  try {
+    if (Notification && Notification.isSupported()) new Notification({ title, body }).show();
+  } catch {
+    /* 무시 */
+  }
+}
+function routineCall(fn) {
+  try {
+    const b = routines();
+    if (!b) return routinesState();
+    fn(b);
+    const st = routinesState();
+    sendRoutines();
+    return st;
+  } catch (err) {
+    return { ...routinesState(), error: err.message || String(err) };
+  }
+}
+async function waitLoaded(wc, ms = 20000) {
+  const end = Date.now() + ms;
+  await new Promise((r) => setTimeout(r, 300));
+  while (Date.now() < end && !wc.isDestroyed() && wc.isLoading()) await new Promise((r) => setTimeout(r, 300));
+}
+// 세트를 차례로 돌린다. 맡기기 마디는 '묻지 않고 판단'(되돌릴 수 있는 단계만 스스로) 그대로, 되돌리기 어려운 단계는 사람이 확인할 때까지 멈춘다.
+async function runRoutineSet(setId, reason) {
+  const b = routines();
+  const set = b && b.set(setId);
+  if (!set) return { ok: false, message: '세트를 찾지 못했어요' };
+  if (routineRunning || (agent && ['running', 'waiting', 'asking'].includes(agent.status))) return { ok: false, message: '다른 일을 하는 중이에요. 끝난 뒤 다시 해 주세요.' };
+  if (!tabs || tabs.lockMode !== 'none') return { ok: false, message: '화면이 잠겨 있어 실행하지 않았어요' };
+  if (!config.aiEndpoint) return { ok: false, message: 'AI 서버 함수가 아직 연결되지 않았습니다.' };
+  const blocks = b.blocksOf(setId);
+  if (!blocks.length) return { ok: false, message: '세트에 마디가 없어요' };
+  routineRunning = { id: set.id, name: set.name, reason, step: 0, total: blocks.length, waitNote: -1 };
+  b.markRun(set.id, '도는 중');
+  sendRoutines();
+  if (reason === 'auto') notify(`루틴 '${set.name}' 시작`, `${blocks.length}개 마디를 차례로 실행해요. 되돌리기 어려운 단계는 확인을 기다려요.`);
+  let result = '끝';
+  try {
+    let tab = null;
+    if (set.startUrl) {
+      tab = isErpAppUrl(set.startUrl, config) ? tabs.erp() : tabs.createWebTab(set.startUrl);
+      if (tab && isErpAppUrl(set.startUrl, config) && tab.view.webContents.getURL() !== set.startUrl) tab.view.webContents.loadURL(set.startUrl).catch(() => {});
+      if (tab) {
+        tabs.activate(tab.id);
+        await waitLoaded(tab.view.webContents);
+      }
+    } else tab = tabs.active();
+    if (!tab || !isWebUrl(tab.view.webContents.getURL())) throw new Error('일할 웹 페이지가 없어요. 세트에 시작 주소를 넣어 주세요');
+    for (let i = 0; i < blocks.length; i++) {
+      const blk = blocks[i];
+      routineRunning.step = i + 1;
+      sendRoutines();
+      if (tabs.lockMode !== 'none') throw new Error('화면이 잠겨 멈췄어요');
+      if (blk.mode === 'agent') {
+        agent = new AgentRun(agentDeps(), { goal: blk.text, tabId: tab.id, autoSafe: true });
+        sendToShell('routine-step', { set: set.name, block: blk.name, step: i + 1, total: blocks.length });
+        await agent.run().catch(() => {});
+        const t2 = tabs.tabs.get(agent.tabId);
+        if (t2) tab = t2;
+        if (agent.status !== 'done') throw new Error(`'${blk.name}'에서 멈췄어요(${agent.status === 'stopped' ? '멈춤' : '못 끝냄'})`);
+      } else {
+        const page = await readPageText(tab.view.webContents, config.maxPageChars, tab.kind === 'erp' ? ERP_MAIN : '');
+        const r = await askVia({ mode: 'chat', question: blk.text.slice(0, 4000), page, tabKind: tab.kind });
+        sendToShell('routine-answer', { set: set.name, block: blk.name, ok: !!(r && r.ok), text: r && r.ok ? r.answer : (r && r.message) || '답을 받지 못했어요' });
+        if (!r || !r.ok) throw new Error(`'${blk.name}' 질문에 답을 받지 못했어요`);
+      }
+    }
+  } catch (err) {
+    result = err.message || String(err);
+  }
+  const done = routineRunning;
+  routineRunning = null;
+  try {
+    b.markRun(set.id, result);
+  } catch {
+    /* 무시 */
+  }
+  sendRoutines();
+  if (done && done.reason === 'auto') notify(`루틴 '${set.name}' ${result === '끝' ? '끝' : '멈춤'}`, result === '끝' ? '모든 마디를 실행했어요.' : result);
+  return { ok: result === '끝', message: result };
+}
+// 30초마다 돌 차례인 루틴을 본다(ERP에 로그인돼 있고, 화면이 잠기지 않았고, 다른 일이 없을 때만)
+function routineTick() {
+  try {
+    if (routineRunning || !tabs || tabs.lockMode !== 'none') return;
+    if (agent && ['running', 'waiting', 'asking'].includes(agent.status)) return;
+    const b = routines();
+    if (!b) return;
+    const hosts = [...tabs.tabs.values()].filter((t) => t.kind === 'web').map((t) => hostOf(t.view.webContents.getURL())).filter(Boolean);
+    const due = b.due(new Date(), hosts);
+    if (due.length) runRoutineSet(due[0].id, 'auto').catch(() => {});
+  } catch {
+    /* 다음 차례에 다시 */
+  }
 }
 
 function agentDeps() {
@@ -737,6 +902,10 @@ function agentDeps() {
     ask: ({ question, page, tabKind }) => askVia({ mode: 'chat', question, page, tabKind }),
     emit: (st) => {
       sendToShell('agent', st);
+      if (routineRunning && (st.status === 'waiting' || st.status === 'asking') && routineRunning.waitNote !== st.steps.length) {
+        routineRunning.waitNote = st.steps.length;
+        notify(`루틴 '${routineRunning.name}'이 확인을 기다려요`, st.status === 'waiting' ? '되돌리기 어려운 단계라 직접 확인해 주셔야 계속해요.' : 'AI가 여쭤볼 것이 있어요.');
+      }
       tabs.agentTabId = ['running', 'waiting', 'asking'].includes(st.status) ? st.tabId : null;
       tabs._emit();
     },
@@ -831,6 +1000,8 @@ if (!app.requestSingleInstanceLock()) {
       cipher: makeSafeStorageCipher(safeStorage, { allowWeak: !app.isPackaged && process.env.ERPAI_ALLOW_WEAK_CRYPTO === '1' }),
       getSession: () => (erpWatcher ? erpWatcher.session : null),
     });
+    routineCipher = makeSafeStorageCipher(safeStorage, { allowWeak: !app.isPackaged && process.env.ERPAI_ALLOW_WEAK_CRYPTO === '1' });
+    setInterval(routineTick, 30000);
     chatgpt = new ChatGptLink({
       dir: app.getPath('userData'),
       cipher: makeSafeStorageCipher(safeStorage, { allowWeak: !app.isPackaged && process.env.ERPAI_ALLOW_WEAK_CRYPTO === '1' }),

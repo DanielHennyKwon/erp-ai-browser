@@ -101,6 +101,7 @@
     <div class="seg" role="tablist">
       <button id="seg-ask" class="on" role="tab">물어보기</button>
       <button id="seg-agent" role="tab">✦ 맡기기 <span class="beta">AI가 직접</span></button>
+      <button id="seg-routines" role="tab" title="내린 지시를 다시 보고, 마디로 저장해 세트·루틴으로 묶어 정해진 때 다시 실행합니다">📋 지시함</button>
     </div>
 
     <!-- 물어보기 -->
@@ -138,6 +139,56 @@
       <div class="guard-roles" id="guard-roles"></div>
       <div class="guard-form" id="guard-form"></div>
       <p class="guard-note">설정은 이 PC에만 저장돼요. 바꾸기는 대표·관리자·운영자로 ERP에 로그인했을 때만 됩니다. Windows Hello가 없으면 보관함 비밀번호로, 그것도 없으면 ERP 다시 로그인으로 엽니다.</p>
+    </section>
+
+    <!-- 업무 지시함·루틴 -->
+    <section id="pane-routines" class="pane" hidden>
+      <div id="rt-off" class="rt-off" hidden></div>
+      <div id="rt-body">
+        <div id="rt-running" class="rt-running" hidden></div>
+        <details class="rt-sec" open>
+          <summary>최근 지시 <span id="rt-h-count" class="rt-count"></span><button id="rt-h-clear" class="link danger">모두 지우기</button></summary>
+          <p class="rt-hint">물어보기·맡기기로 내린 지시가 여기에 쌓여요. 다시 실행하거나 [마디로 저장]해 묶어 쓸 수 있어요.</p>
+          <ul id="rt-history" class="rt-list"></ul>
+        </details>
+        <details class="rt-sec" open>
+          <summary>마디 <span id="rt-b-count" class="rt-count"></span><button id="rt-b-new" class="link">+ 새 마디</button></summary>
+          <p class="rt-hint">마디는 이름 붙인 지시 한 개예요. 세트에 차례로 넣어 한 번에 돌릴 수 있어요.</p>
+          <div id="rt-b-form" class="rt-form" hidden>
+            <input id="rt-b-name" maxlength="60" placeholder="마디 이름 (예: 홈택스 원천세 화면 열기)" />
+            <textarea id="rt-b-text" rows="3" maxlength="1200" placeholder="지시 내용"></textarea>
+            <div class="rt-row"><label><input type="radio" name="rt-b-mode" value="agent" checked /> 맡기기 (AI가 직접)</label><label><input type="radio" name="rt-b-mode" value="ask" /> 물어보기 (답만)</label></div>
+            <div class="rt-row"><button id="rt-b-save" class="primary">저장</button><button id="rt-b-cancel" class="link">취소</button></div>
+          </div>
+          <ul id="rt-blocks" class="rt-list"></ul>
+        </details>
+        <details class="rt-sec" open>
+          <summary>세트·루틴 <span id="rt-s-count" class="rt-count"></span><button id="rt-s-new" class="link">+ 새 세트</button></summary>
+          <p class="rt-hint">세트는 마디 여러 개를 차례로 돌립니다. 조건을 넣으면 루틴이 되어 그때마다 다시 돌아요. 루틴도 맡기기와 같은 안전장치를 지켜, 저장·제출·결제·삭제·발송·서명은 직접 확인하실 때까지 멈춰 기다립니다.</p>
+          <div id="rt-s-form" class="rt-form" hidden>
+            <input id="rt-s-name" maxlength="60" placeholder="세트 이름 (예: 매일 아침 메일 확인)" />
+            <div class="rt-label">마디 (차례대로)</div>
+            <ol id="rt-s-picked" class="rt-picked"></ol>
+            <div class="rt-row"><select id="rt-s-add"></select><button id="rt-s-add-btn">넣기</button></div>
+            <label class="rt-label" for="rt-s-url">시작 주소 (시간 루틴은 꼭 필요)</label>
+            <input id="rt-s-url" placeholder="https://… (비우면 지금 탭에서 시작)" />
+            <div class="rt-label">언제 다시 돌릴까요</div>
+            <div class="rt-row"><select id="rt-s-trig">
+              <option value="none">직접 실행할 때만</option>
+              <option value="daily">매일 정해진 시각</option>
+              <option value="every">몇 분마다</option>
+              <option value="site">특정 사이트를 열면</option>
+            </select></div>
+            <div id="rt-s-daily" class="rt-row" hidden><input id="rt-s-at" type="time" value="09:00" /><span id="rt-s-days" class="rt-days"></span></div>
+            <div id="rt-s-every" class="rt-row" hidden><input id="rt-s-min" type="number" min="10" max="1440" step="5" value="60" /> 분마다 (10분 이상)</div>
+            <div id="rt-s-site" class="rt-row" hidden><input id="rt-s-host" placeholder="예: hometax.go.kr" /></div>
+            <label class="rt-row"><input id="rt-s-on" type="checkbox" checked /> 루틴 켜기</label>
+            <div class="rt-row"><button id="rt-s-save" class="primary">저장</button><button id="rt-s-cancel" class="link">취소</button></div>
+          </div>
+          <ul id="rt-sets" class="rt-list"></ul>
+        </details>
+        <p class="rt-note">지시함은 ERP 사용자별로 이 PC에만 암호화해 저장해요. 루틴은 브라우저가 켜져 있고 ERP에 로그인돼 있으며 화면이 잠기지 않았을 때만 돌아요.</p>
+      </div>
     </section>
 
     <!-- 맡기기 -->
