@@ -27,10 +27,16 @@ class TabManager {
     this.split = false;
     this.splitRatio = 0.5;
     this.rightId = null;
+    // 0.7.2: 2분할에서 왼쪽 ERP를 좁은 띠로 접기(누르면 다시 펴짐). ERP는 늘 왼쪽
+    this.erpShrunk = false;
   }
 
   static get SPLIT_GAP() {
     return 6;
+  }
+
+  static get ERP_STRIP() {
+    return 30;
   }
 
   // ---------- 만들기·닫기 ----------
@@ -155,6 +161,7 @@ class TabManager {
     if (this.lockMode === 'erp' && tab.kind !== 'erp') return;
     this.activeId = id;
     if (this.split && tab.kind === 'web') this.rightId = id;
+    if (this.split && this.erpShrunk && tab.kind === 'erp') this.erpShrunk = false; // ERP 탭을 누르면 다시 편다
     this._apply();
     tab.view.webContents.focus();
     this._emit();
@@ -165,6 +172,10 @@ class TabManager {
     const b = this.contentBounds;
     if (this.lockMode === 'all') return [];
     if (this.lockMode === 'erp') return this.erpId ? [{ id: this.erpId, bounds: b }] : [];
+    if (this.split && this.erpId && this.erpShrunk && this.rightId && this.tabs.has(this.rightId)) {
+      const strip = TabManager.ERP_STRIP;
+      return [{ id: this.rightId, bounds: { x: b.x + strip, y: b.y, width: Math.max(100, b.width - strip), height: b.height } }];
+    }
     if (this.split && this.erpId) {
       const gap = TabManager.SPLIT_GAP;
       const leftW = Math.max(200, Math.min(b.width - 200 - gap, Math.round(b.width * this.splitRatio)));
@@ -181,6 +192,10 @@ class TabManager {
   splitInfo() {
     if (!this.split || this.lockMode !== 'none') return null;
     const plan = this.layoutPlan();
+    if (this.isErpShrunk()) {
+      const cb = this.contentBounds;
+      return { shrunk: true, x: cb.x, y: cb.y, width: TabManager.ERP_STRIP, height: cb.height, hasRight: true, ratio: this.splitRatio, contentX: cb.x, contentWidth: cb.width };
+    }
     const left = plan[0];
     if (!left) return null;
     const b = this.contentBounds;
@@ -203,8 +218,22 @@ class TabManager {
   }
 
   // 2분할 켜기·끄기. 오른쪽에 둘 일반 탭이 없으면 rightId는 비워 두고(main이 새 탭을 연다) false를 돌려준다
+  // 접힌 상태가 실제로 보이는지(오른쪽 탭이 있어야 접힘)
+  isErpShrunk() {
+    return !!(this.split && this.erpShrunk && this.erpId && this.rightId && this.tabs.has(this.rightId));
+  }
+
+  setErpShrunk(on) {
+    this.erpShrunk = !!on && this.split;
+    if (this.erpShrunk && this.activeId === this.erpId && this.rightId) this.activeId = this.rightId;
+    this._apply();
+    this._emit();
+    return this.isErpShrunk();
+  }
+
   setSplit(on) {
     this.split = !!on;
+    if (!this.split) this.erpShrunk = false;
     if (this.split) {
       const cur = this.active();
       this.rightId = cur && cur.kind === 'web' ? cur.id : this.rightId && this.tabs.has(this.rightId) ? this.rightId : this._lastWebId();
@@ -356,6 +385,7 @@ class TabManager {
       activeId: this.activeId,
       split: this.split,
       rightId: this.split ? this.rightId : null,
+      erpShrunk: this.isErpShrunk(),
       tabs: this.order.map((id) => {
         const t = this.tabs.get(id);
         const wc = t.view.webContents;

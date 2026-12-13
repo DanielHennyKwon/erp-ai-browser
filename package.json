@@ -1,7 +1,7 @@
 {
   "name": "erp-ai-browser",
   "productName": "ERP AI Browser",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "description": "로그인하면 조직 ERP가 고정 탭으로 열리고, 나머지는 AI 옆 창이 붙은 일반 브라우저로 쓰는 Windows용 시제품",
   "main": "src/main/main.js",

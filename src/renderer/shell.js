@@ -93,6 +93,8 @@ api.onTabs((s) => {
   renderToolbar();
   $('split-btn').classList.toggle('on', !!s.split);
   $('split-btn').textContent = s.split ? '◫ 2분할 끄기' : '◫ 2분할';
+  $('split-shrink').hidden = !s.split;
+  $('split-shrink').textContent = s.erpShrunk ? '▸ ERP 펴기' : '◂ ERP 접기';
   const t = activeTab();
   if (t && t.url === 'about:blank' && prevActive !== s.activeId) focusAddress();
 });
@@ -129,10 +131,22 @@ $('toggle-sidebar').addEventListener('click', () => api.toggleSidebar());
 
 // ---------- 화면 2분할(0.7.0) ----------
 $('split-btn').addEventListener('click', () => api.splitToggle());
+$('split-shrink').addEventListener('click', () => api.splitShrink());
+$('erp-strip').addEventListener('click', () => api.splitShrink(false));
 let splitInfo = null;
 api.onSplit((info) => {
   splitInfo = info;
   const h = $('split-handle');
+  const strip = $('erp-strip');
+  strip.hidden = !(info && info.shrunk);
+  if (info && info.shrunk) {
+    h.hidden = true;
+    strip.style.left = `${info.x}px`;
+    strip.style.top = `${info.y}px`;
+    strip.style.width = `${info.width}px`;
+    strip.style.height = `${info.height}px`;
+    return;
+  }
   if (!info) { h.hidden = true; return; }
   h.hidden = false;
   h.style.left = `${info.x}px`;

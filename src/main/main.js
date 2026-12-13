@@ -176,7 +176,7 @@ function createWindow() {
     startGuard();
     if (startTabsOn()) openStartTabs({ activate: false }); // ERP 화면은 그대로 두고 옆에 탭으로
     if (fresh) sendToShell('toast', '앞 사람이 남긴 ERP 로그인을 지웠어요. ERP에 로그인해 주세요.');
-    if (readUi().split) toggleSplit(true, true); // 지난번에 2분할로 쓰던 PC면 그대로
+    if (readUi().split) { toggleSplit(true, true); if (readUi().erpShrunk) tabs.setErpShrunk(true); } // 지난번에 2분할로 쓰던 PC면 그대로
     layout();
   });
   layout();
@@ -519,6 +519,11 @@ function setupIpc() {
 
   // 화면 2분할·탭 떼어 내기(0.7.0)
   on('split:toggle', () => toggleSplit());
+  on('split:shrink', (v) => {
+    if (!tabs || !tabs.split || tabs.lockMode !== 'none') return;
+    tabs.setErpShrunk(typeof v === 'boolean' ? v : !tabs.erpShrunk);
+    writeUi({ erpShrunk: tabs.erpShrunk });
+  });
   on('split:ratio', (r) => {
     tabs.setSplitRatio(r);
     writeUi({ splitRatio: tabs.splitRatio });
