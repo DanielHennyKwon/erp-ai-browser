@@ -579,7 +579,9 @@ function showPane(which) {
   $('seg-agent').classList.toggle('on', which === 'agent');
   $('pane-ask').hidden = which !== 'ask';
   $('pane-agent').hidden = which !== 'agent';
-  (which === 'ask' ? $('question') : $('agent-goal-input')).focus();
+  $('pane-guard').hidden = which !== 'guard';
+  if (which === 'ask') $('question').focus();
+  else if (which === 'agent') $('agent-goal-input').focus();
 }
 $('seg-ask').addEventListener('click', () => showPane('ask'));
 $('seg-agent').addEventListener('click', () => showPane('agent'));
@@ -810,4 +812,146 @@ api.onInfobar((bar) => {
     buttons.push(ibButton('닫기', 'ghost', act('dismiss')));
   }
   el.append(icon, text, ...buttons);
+});
+
+
+// ---------- 오른쪽 구글·네이버 창 ----------
+// 웹 화면은 메인 프로세스가 놓고, 셸은 같은 자리에 머리 줄(이름·단추)만 그린다.
+api.onPortalWidth((w) => {
+  document.documentElement.style.setProperty('--portal-w', `${Number(w) || 0}px`);
+  $('portal').hidden = !(Number(w) > 0);
+});
+api.onPortal((st) => {
+  $('portal-toggle').classList.toggle('on', !!st.open);
+  const heads = document.querySelectorAll('#portal .phead');
+  (st.panes || []).forEach((p, i) => {
+    const h = heads[i];
+    if (!h) return;
+    h.querySelector('.pname').textContent = p.name;
+    h.querySelector('.ptitle').textContent = p.title && p.title !== p.name ? p.title : '';
+  });
+});
+$('portal-toggle').addEventListener('click', () => api.portalToggle());
+for (const h of document.querySelectorAll('#portal .phead')) {
+  h.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (b) api.portalAction(Number(h.dataset.pane), b.dataset.act);
+  });
+}
+
+// ---------- 로그인 상태 보호 ----------
+let guardState = null;
+api.onGuard((st) => {
+  guardState = st;
+  const locked = !!st.locked;
+  document.body.classList.toggle('locked', locked);
+  document.body.classList.toggle('lock-erp', locked && st.mode === 'erp');
+  $('lock').hidden = !locked;
+  if (locked) {
+    $('lock-bar-text').textContent = st.mode === 'erp' ? 'ERP에 다시 로그인하면 잠금이 풀려요. 다른 화면은 그동안 가려 둡니다.' : 'ERP AI Browser가 잠겨 있어요';
+    $('lock-card').hidden = st.mode === 'erp';
+    $('lock-reason').textContent = st.reason ? `${st.reason} 잠갔어요.` : '';
+    $('lock-who').textContent = st.role ? `지금 설정: ${st.roleName} · ${st.summary}` : '';
+    $('unlock-hello').hidden = st.unlock === 'erp_relogin';
+    $('unlock-hello').textContent = st.helloAvail === false ? 'Windows Hello 다시 시도' : 'Windows Hello로 열기';
+    $('unlock-pin-form').hidden = !(st.hasPin && st.unlock !== 'erp_relogin' && st.helloAvail === false);
+    $('unlock-erp').classList.toggle('primary', st.unlock === 'erp_relogin');
+  } else {
+    $('lock-msg').textContent = '';
+    $('unlock-pin').value = '';
+  }
+  if (!$('pane-guard').hidden) renderGuard();
+});
+
+async function tryUnlock(method, pin) {
+  $('lock-msg').textContent = method === 'hello' ? 'Windows 확인 창을 띄웠어요…' : '';
+  const r = await api.guardUnlock(method, pin);
+  if (r && r.ok) return;
+  $('lock-msg').textContent = (r && r.message) || '열지 못했어요.';
+  if (r && r.fallback === 'pin') {
+    $('unlock-pin-form').hidden = false;
+    $('unlock-pin').focus();
+  }
+}
+$('unlock-hello').addEventListener('click', () => tryUnlock('hello'));
+$('unlock-erp').addEventListener('click', () => {
+  if (confirm('ERP 로그인을 지우고 ERP 로그인 화면만 엽니다. 다시 로그인하면 잠금이 풀려요. 다른 사람이 로그인하면 앞 사람의 일반 탭 로그인은 설정대로 지워집니다.')) tryUnlock('erp');
+});
+$('unlock-pin-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  tryUnlock('pin', $('unlock-pin').value);
+  $('unlock-pin').value = '';
+});
+
+// 설정 창(옆 창 안)
+let guardView = null;
+let guardRole = null;
+async function openGuard() {
+  if (document.body.classList.contains('no-sidebar')) api.toggleSidebar();
+  showPane('guard');
+  await renderGuard();
+}
+async function renderGuard() {
+  guardView = await api.guardGet();
+  if (!guardView || guardView.locked) return;
+  const v = guardView;
+  $('guard-me').textContent = v.role ? `지금 로그인: ${v.roleName} · ${v.summary}` : `ERP 로그인 전이에요(직원 기준 적용) · ${v.summary}`;
+  guardRole = guardRole || v.role || 'owner';
+  const roles = $('guard-roles');
+  roles.textContent = '';
+  for (const r of v.options.roles) {
+    const b = el('button', r.id === guardRole ? 'on' : '', r.name + (r.id === v.role ? ' (나)' : ''));
+    b.addEventListener('click', () => { guardRole = r.id; renderGuard(); });
+    roles.appendChild(b);
+  }
+  const p = v.roles[guardRole];
+  const form = $('guard-form');
+  form.textContent = '';
+  const row = (label, input) => { const d = el('label', 'g-row'); d.append(el('span', '', label), input); form.appendChild(d); return input; };
+  const select = (opts, cur) => {
+    const s = document.createElement('select');
+    for (const o of opts) { const op = document.createElement('option'); op.value = String(o.id); op.textContent = o.name; s.appendChild(op); }
+    s.value = String(cur);
+    s.disabled = !v.canEdit;
+    return s;
+  };
+  form.appendChild(el('h4', '', '자리를 비울 때'));
+  const idle = row('안 쓰고 지나면', select(v.options.idleMinutes.map((m) => ({ id: m, name: m ? `${m}분` : '감지 끔' })), p.idleMinutes));
+  const act = row('할 일', select(v.options.idleActions, p.idleAction));
+  const sys = document.createElement('input');
+  sys.type = 'checkbox';
+  sys.checked = !!p.onSystemLock;
+  sys.disabled = !v.canEdit;
+  row('Windows 잠금·절전 때도', sys);
+  form.appendChild(el('h4', '', '잠금을 풀 때'));
+  const unl = row('본인 확인', select(v.options.unlockMethods, p.unlock));
+  form.appendChild(el('h4', '', '다시 로그인할 때'));
+  const rel = row('앞 사람 로그인', select(v.options.relogin, p.relogin));
+  const btns = el('div', 'guard-actions');
+  const save = el('button', 'primary', '저장');
+  const reset = el('button', '', '기본값으로');
+  save.disabled = reset.disabled = !v.canEdit;
+  btns.append(save, reset);
+  form.appendChild(btns);
+  if (!v.canEdit) form.appendChild(el('div', 'why', '보기만 할 수 있어요. 대표·관리자·운영자로 ERP에 로그인하면 바꿀 수 있어요.'));
+  const out = el('div', 'why');
+  form.appendChild(out);
+  save.addEventListener('click', async () => {
+    const r = await api.guardSave(guardRole, { idleMinutes: Number(idle.value), idleAction: act.value, onSystemLock: sys.checked, unlock: unl.value, relogin: rel.value });
+    out.textContent = r.message || '';
+    if (r.ok) setTimeout(renderGuard, 600);
+  });
+  reset.addEventListener('click', async () => {
+    const r = await api.guardReset(guardRole);
+    out.textContent = r.message || '';
+    if (r.ok) setTimeout(renderGuard, 600);
+  });
+}
+$('guard-btn').addEventListener('click', () => openGuard().catch((err) => toast(`오류: ${err.message || err}`)));
+$('guard-close').addEventListener('click', () => showPane('ask'));
+$('guard-lock-now').addEventListener('click', () => api.guardLock());
+$('guard-clear-web').addEventListener('click', async () => {
+  if (!confirm('일반 탭을 모두 닫고 일반 탭 로그인(구글·네이버 등 쿠키)을 지울까요? ERP 로그인은 그대로입니다.')) return;
+  const r = await api.guardClearWeb();
+  toast((r && r.message) || '지웠어요.');
 });

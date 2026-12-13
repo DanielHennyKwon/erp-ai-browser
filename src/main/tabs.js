@@ -22,6 +22,7 @@ class TabManager {
     this.nextId = 1;
     this.contentBounds = { x: 0, y: 0, width: 800, height: 600 };
     this.agentTabId = null; // AI가 일하고 있는 탭(탭 줄에 표시)
+    this.lockMode = 'none'; // 화면 잠금(guard-service)
   }
 
   // ---------- 만들기·닫기 ----------
@@ -98,6 +99,13 @@ class TabManager {
   activate(id) {
     const tab = this.tabs.get(id);
     if (!tab) return;
+    // 화면 잠금 중: 'all'이면 아무 탭도 보이지 않게, 'erp'면 ERP 탭만(다시 로그인 화면).
+    if (this.lockMode === 'all') {
+      this.activeId = id;
+      this._emit();
+      return;
+    }
+    if (this.lockMode === 'erp' && tab.kind !== 'erp') return;
     const prev = this.tabs.get(this.activeId);
     if (prev && prev !== tab && this.window.contentView.children.includes(prev.view)) {
       this.window.contentView.removeChildView(prev.view);
@@ -107,6 +115,33 @@ class TabManager {
     tab.view.setBounds(this.contentBounds);
     tab.view.webContents.focus();
     this._emit();
+  }
+
+  // 화면 잠금: 'none' | 'all' | 'erp'
+  setLockMode(mode) {
+    this.lockMode = ['all', 'erp'].includes(mode) ? mode : 'none';
+    const cur = this.tabs.get(this.activeId);
+    if (cur && this.window.contentView.children.includes(cur.view)) this.window.contentView.removeChildView(cur.view);
+    if (this.lockMode === 'all') {
+      this._emit();
+      return;
+    }
+    const show = this.lockMode === 'erp' ? this.erp() : cur;
+    if (show) {
+      this.activeId = show.id;
+      this.window.contentView.addChildView(show.view);
+      show.view.setBounds(this.contentBounds);
+      show.view.webContents.focus();
+    }
+    this._emit();
+  }
+
+  // 일반 탭을 모두 닫는다(다른 사람이 로그인했을 때 등)
+  closeAllWeb() {
+    for (const id of [...this.order]) {
+      const t = this.tabs.get(id);
+      if (t && t.kind === 'web') this.close(id);
+    }
   }
 
   setContentBounds(bounds) {

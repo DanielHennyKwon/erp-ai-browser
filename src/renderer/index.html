@@ -23,6 +23,8 @@
       <button id="star" class="icon star" title="이 페이지 북마크 (ERP 로그인 뒤)" disabled>☆</button>
       <button id="bookmarks" class="ghost" title="내 북마크, 가져오기·내보내기, 비밀번호 보관함">북마크 ▾</button>
       <span id="erp-who" class="who" title="ERP에 로그인한 사람과 지금 고른 회사"></span>
+      <button id="portal-toggle" class="ghost" title="오른쪽에 구글(위)과 네이버(아래)를 함께 띄우기·숨기기">구글·네이버</button>
+      <button id="guard-btn" class="ghost" title="자리 비움·다시 로그인 때 로그인 상태를 지키는 방법 (Ctrl+Shift+L 지금 잠그기)">🔒 보호</button>
       <button id="chrome" class="ghost" title="지금 페이지를 크롬으로 열기 (은행·홈택스처럼 보안 프로그램이 필요한 곳)">크롬으로</button>
       <button id="logout" class="ghost" title="이 브라우저에 저장된 ERP 로그인 정보 지우기">ERP 로그아웃</button>
       <button id="toggle-sidebar" class="ai-toggle" title="AI 옆 창 (Ctrl+Shift+A)">✦ AI</button>
@@ -30,6 +32,33 @@
   </header>
 
   <div id="infobar" hidden></div>
+
+  <!-- 오른쪽 구글·네이버 창의 머리 줄(웹 화면은 메인 프로세스가 그 아래에 놓음) -->
+  <div id="portal" hidden>
+    <div class="phead" data-pane="0"><b class="pname"></b><span class="ptitle"></span><button data-act="back" title="뒤로">←</button><button data-act="home" title="첫 화면">⌂</button><button data-act="reload" title="새로고침">⟳</button><button data-act="tab" title="지금 화면을 일반 탭으로 열기">탭으로</button></div>
+    <div class="phead second" data-pane="1"><b class="pname"></b><span class="ptitle"></span><button data-act="back" title="뒤로">←</button><button data-act="home" title="첫 화면">⌂</button><button data-act="reload" title="새로고침">⟳</button><button data-act="tab" title="지금 화면을 일반 탭으로 열기">탭으로</button></div>
+  </div>
+
+  <!-- 화면 잠금 -->
+  <div id="lock" hidden>
+    <div class="lock-bar"><span>🔒</span><b id="lock-bar-text">ERP AI Browser가 잠겨 있어요</b></div>
+    <div class="lock-card" id="lock-card">
+      <div class="lock-icon">🔒</div>
+      <h2>화면이 잠겨 있어요</h2>
+      <p id="lock-reason"></p>
+      <p class="lock-who" id="lock-who"></p>
+      <div class="lock-btns">
+        <button id="unlock-hello" class="primary">Windows Hello로 열기</button>
+        <button id="unlock-erp">ERP 다시 로그인으로 열기</button>
+      </div>
+      <form id="unlock-pin-form" hidden>
+        <input id="unlock-pin" type="password" autocomplete="off" placeholder="보관함 비밀번호" />
+        <button type="submit">열기</button>
+      </form>
+      <p class="lock-msg" id="lock-msg"></p>
+      <p class="lock-note">로그인은 그대로 두고 화면만 가렸어요. 잠금 중에는 AI도 화면을 읽지 않아요.</p>
+    </div>
+  </div>
 
   <aside id="sidebar">
     <div class="side-head">
@@ -60,6 +89,22 @@
           <button type="submit" id="send" class="primary">보내기</button>
         </div>
       </form>
+    </section>
+
+    <!-- 로그인 상태 보호 설정 -->
+    <section id="pane-guard" class="pane" hidden>
+      <div class="guard-head">
+        <h3>로그인 상태 보호</h3>
+        <button id="guard-close" class="link">닫기</button>
+      </div>
+      <p class="guard-me" id="guard-me"></p>
+      <div class="guard-actions">
+        <button id="guard-lock-now" class="primary">지금 잠그기</button>
+        <button id="guard-clear-web" class="danger">일반 탭 로그인 지우기</button>
+      </div>
+      <div class="guard-roles" id="guard-roles"></div>
+      <div class="guard-form" id="guard-form"></div>
+      <p class="guard-note">설정은 이 PC에만 저장돼요. 바꾸기는 대표·관리자·운영자로 ERP에 로그인했을 때만 됩니다. Windows Hello가 없으면 보관함 비밀번호로, 그것도 없으면 ERP 다시 로그인으로 엽니다.</p>
     </section>
 
     <!-- 맡기기 -->

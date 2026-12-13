@@ -199,3 +199,44 @@ body.has-bar { --bar-h: 40px; }
 .asset-checks .lvl.info { background: #eef0f4; color: var(--muted); }
 .asset-pair { margin-top: 8px; background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
 .asset-steps .risk { margin-left: 6px; }
+
+/* ---------- 오른쪽 구글·네이버 창(0.6.2) ---------- */
+:root { --portal-w: 0px; --portal-head: 30px; /* main.js PORTAL_WIDTH, portal.js HEAD와 맞출 것 */ }
+#portal { position: fixed; top: calc(var(--top-h) + var(--bar-h, 0px)); right: var(--side-w); bottom: 0; width: var(--portal-w); border-left: 1px solid var(--line); background: #fff; }
+body.no-sidebar #portal { right: 0; }
+#portal .phead { position: absolute; left: 0; right: 0; top: 0; height: var(--portal-head); display: flex; align-items: center; gap: 4px; padding: 0 6px 0 10px; background: var(--bg); border-bottom: 1px solid var(--line); font-size: 12px; }
+#portal .phead.second { top: 50%; border-top: 1px solid var(--line); }
+#portal .pname { white-space: nowrap; }
+#portal .ptitle { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+#portal .phead button { padding: 1px 7px; font-size: 12px; border-radius: 6px; }
+#portal-toggle.on { background: var(--erp-bg); color: var(--erp); font-weight: 600; }
+
+/* ---------- 화면 잠금(0.6.2) ---------- */
+#lock { position: fixed; inset: 0; z-index: 1000; background: #1f2330; color: #fff; }
+#lock .lock-bar { height: var(--top-h); display: flex; align-items: center; gap: 10px; padding: 0 18px; background: #2b2f3c; font-size: 14px; }
+#lock .lock-card { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); width: 420px; background: #fff; color: var(--text); border-radius: 16px; padding: 28px; text-align: center; box-shadow: 0 10px 40px #0007; }
+#lock .lock-icon { font-size: 34px; }
+#lock h2 { margin: 6px 0 8px; font-size: 18px; }
+#lock .lock-who, #lock .lock-note { color: var(--muted); font-size: 12px; }
+#lock .lock-btns { display: flex; gap: 8px; justify-content: center; margin: 14px 0 8px; flex-wrap: wrap; }
+#lock form { display: flex; gap: 6px; justify-content: center; margin: 8px 0; }
+#lock form input { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; width: 200px; }
+#lock .lock-msg { color: var(--danger); min-height: 18px; font-size: 12px; }
+/* ERP 다시 로그인 중에도 배경은 가림(ERP 탭 화면은 그 위에 보임) */
+body.lock-erp #lock .lock-bar { background: #7c2d12; }
+
+/* ---------- 보호 설정(옆 창) ---------- */
+#pane-guard { padding: 12px; overflow-y: auto; }
+.guard-head { display: flex; align-items: center; justify-content: space-between; }
+.guard-head h3 { margin: 0; font-size: 15px; }
+.guard-me { color: var(--muted); font-size: 12px; }
+.guard-actions { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+.guard-roles { display: flex; gap: 4px; margin: 10px 0 6px; }
+.guard-roles button { flex: 1; border-radius: 8px; font-size: 12px; }
+.guard-roles button.on { background: var(--ai-bg); border-color: var(--ai); color: var(--ai); font-weight: 700; }
+.guard-form h4 { margin: 12px 0 4px; font-size: 13px; }
+.guard-form .g-row { display: flex; flex-direction: column; align-items: stretch; gap: 3px; margin: 6px 0; font-size: 12px; }
+.guard-form .g-row:has(input[type=checkbox]) { flex-direction: row; justify-content: space-between; align-items: center; }
+.guard-form .g-row select { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; max-width: none; }
+.guard-form .why, .guard-note { color: var(--muted); font-size: 12px; }
+#lock form[hidden], #portal[hidden], #lock[hidden] { display: none; }

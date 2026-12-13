@@ -4,7 +4,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
-const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage } = require('electron');
+const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage, powerMonitor } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
 const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, uniqueName } = require('./policy');
 const { readPageText, askAI } = require('./ai');
@@ -18,11 +18,16 @@ const { VaultUi } = require('./vault-ui');
 const TG = require('./tax-guide');
 const EG = require('./erp-guide');
 const AT = require('./asset-tax');
+const G = require('./guard');
+const { GuardService } = require('./guard-service');
+const { PortalPanel } = require('./portal');
+const { windowsHello } = require('./vault/reauth');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
 const TOP_HEIGHT = 84; // 탭 줄 36 + 도구 줄 48 (renderer/shell.css와 맞출 것)
 const SIDEBAR_WIDTH = 400;
+const PORTAL_WIDTH = 440; // 오른쪽 구글·네이버 창 (renderer/shell.css --portal-w와 맞출 것)
 
 let win = null;
 let shellView = null;
@@ -33,6 +38,28 @@ let erpWatcher = null;
 let agent = null; // 지금 돌고 있는 맡기기(한 번에 하나)
 let vault = null; // 북마크·비밀번호 보관함(ERP 사용자별, 이 PC에만 암호화)
 let vaultUi = null;
+let portal = null; // 오른쪽 구글·네이버 창
+let guard = null; // 로그인 상태 보호(자리 비움·다시 로그인)
+let lastPortalWidth = -1;
+
+// 화면 배치 기억(이 PC): 오른쪽 구글·네이버 창을 켜 둘지
+function uiFile() {
+  return path.join(app.getPath('userData'), 'ui.json');
+}
+function readUi() {
+  try {
+    return JSON.parse(fs.readFileSync(uiFile(), 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+function writeUi(patch) {
+  try {
+    fs.writeFileSync(uiFile(), JSON.stringify({ ...readUi(), ...patch }));
+  } catch {
+    /* 무시 */
+  }
+}
 
 // ---------- 설정 ----------
 // 기본값은 앱 안의 config.json, 사용자별 덮어쓰기는 %APPDATA%\ERP AI Browser\config.json.
@@ -115,6 +142,15 @@ function createWindow() {
       else tabs.open(url, { fromKind: tabs.active() ? tabs.active().kind : 'erp' });
     },
   });
+  portal = new PortalPanel({
+    window: win,
+    config,
+    tabs,
+    onChange: (st) => {
+      sendToShell('portal', st);
+      layout();
+    },
+  });
   vaultUi.setupShellIpc(handleShell);
   vaultUi.setupTabIpc();
   vaultUi.setupManagerIpc();
@@ -129,8 +165,10 @@ function createWindow() {
     sendToShell('init', { sidebarOpen, aiConnected: !!config.aiEndpoint, erpUrl: config.erpUrl });
     const erp = tabs.createErpTab();
     tabs.activate(erp.id);
-    layout();
     startErpWatcher(erp);
+    startGuard();
+    portal.setOpen(readUi().portalOpen !== false); // 처음에는 켜 둠
+    layout();
   });
   layout();
 }
@@ -145,6 +183,10 @@ function startErpWatcher(erpTab) {
       if (info.note) sendToShell('toast', info.note);
       // 서버가 로그인을 확인해 준 사람의 보관함만 연다. 로그아웃·다른 사람이면 닫는다.
       if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
+      // 다시 로그인 보호: 서버가 확인한 로그인일 때만
+      if (guard && erpWatcher && erpWatcher.identity && erpWatcher.identity.ok && erpWatcher.confirmedUserId()) {
+        guard.onLogin(erpWatcher.confirmedUserId()).catch(() => {});
+      } else if (guard) sendToShell('guard', guard.state());
     },
   });
   const wc = erpTab.view.webContents;
@@ -164,7 +206,13 @@ function layout() {
   shellView.setBounds({ x: 0, y: 0, width, height });
   const side = sidebarOpen ? SIDEBAR_WIDTH : 0;
   const top = TOP_HEIGHT + (vaultUi ? vaultUi.barHeight() : 0); // 알림 줄(비밀번호 저장·채우기)이 뜨면 그만큼 내림
-  tabs.setContentBounds({ x: 0, y: top, width: Math.max(100, width - side), height: Math.max(100, height - top) });
+  const pw = portal && portal.open ? Math.min(PORTAL_WIDTH, Math.max(0, width - side - 360)) : 0;
+  tabs.setContentBounds({ x: 0, y: top, width: Math.max(100, width - side - pw), height: Math.max(100, height - top) });
+  if (portal) portal.setBounds({ x: width - side - pw, y: top, width: pw, height: Math.max(100, height - top) });
+  if (pw !== lastPortalWidth) {
+    lastPortalWidth = pw;
+    sendToShell('portal-width', pw); // 셸이 같은 자리에 머리 줄을 그림
+  }
 }
 
 function toggleSidebar() {
@@ -175,6 +223,54 @@ function toggleSidebar() {
 
 function sendToShell(channel, payload) {
   if (shellView && !shellView.webContents.isDestroyed()) shellView.webContents.send(channel, payload);
+}
+
+// ---------- 로그인 지우기 ----------
+// ERP 로그인만 지운다(ERP 파티션). 일반 탭은 그대로.
+async function clearErpLogin() {
+  await session.fromPartition(ERP_PARTITION).clearStorageData();
+  if (erpWatcher) erpWatcher.reset();
+  if (vault) vault.setUser(null, null); // 보관함도 닫고 잠금을 처음으로
+  const erp = tabs.erp();
+  if (erp) {
+    erp.view.webContents.loadURL(config.erpUrl).catch(() => {});
+    tabs.activate(erp.id);
+  }
+}
+
+// 일반 탭을 모두 닫고 일반 탭 로그인(쿠키·저장소)을 지운다. 구글·네이버 창은 첫 화면으로.
+async function clearWebLogins() {
+  tabs.closeAllWeb();
+  await session.fromPartition(WEB_PARTITION).clearStorageData();
+  if (portal) portal.reset();
+}
+
+// ---------- 로그인 상태 보호 ----------
+function startGuard() {
+  guard = new GuardService({
+    file: path.join(app.getPath('userData'), 'guard.json'),
+    idleSeconds: () => powerMonitor.getSystemIdleTime(),
+    currentRole: () => (erpWatcher && erpWatcher.session && erpWatcher.session.loggedIn ? G.roleOf(erpWatcher.identity) : null),
+    currentUserId: () => (erpWatcher ? erpWatcher.confirmedUserId() : null),
+    setLockMode: (mode) => {
+      tabs.setLockMode(mode);
+      if (portal) portal.setHidden(mode !== 'none');
+      if (vaultUi && mode !== 'none') vaultUi.onTabs(); // 알림 줄 정리
+      layout();
+    },
+    clearErp: clearErpLogin,
+    clearWeb: clearWebLogins,
+    stopAgent: () => agent && agent.stop(),
+    hello: (opts) => windowsHello(opts),
+    hasPin: () => !!(vault && vault.user && vault.user.lockFile && vault.user.lockFile.pin),
+    pinCheck: (pin) => (vault && vault.user && vault.user.lockFile && vault.user.lockFile.pin ? vault.pcPin(pin) : { ok: false, message: '보관함 비밀번호가 정해져 있지 않아요.' }),
+    emit: (st) => sendToShell('guard', st),
+    toast: (t) => sendToShell('toast', t),
+  });
+  guard.start();
+  powerMonitor.on('lock-screen', () => guard.onSystemLock().catch(() => {}));
+  powerMonitor.on('suspend', () => guard.onSystemLock().catch(() => {}));
+  sendToShell('guard', guard.state());
 }
 
 // ---------- 크롬으로 열기 ----------
@@ -201,9 +297,15 @@ function senderIsShell(event) {
   return shellView && event.sender === shellView.webContents;
 }
 
+// 화면이 잠겨 있으면 셸에서 오는 요청은 잠금 풀기(guard:*)만 받는다. 잠금 중에 탭 글을 읽거나 AI로 보내지 않게.
+function blockedWhileLocked(channel) {
+  return !!(guard && guard.locked && !channel.startsWith('guard:'));
+}
+
 function handleShell(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
     if (!senderIsShell(event)) throw new Error('not allowed');
+    if (blockedWhileLocked(channel)) return { ok: false, locked: true, message: '화면이 잠겨 있어요. 잠금을 먼저 풀어 주세요.' };
     return handler(...args);
   });
 }
@@ -211,7 +313,7 @@ function handleShell(channel, handler) {
 function setupIpc() {
   const on = (channel, handler) =>
     ipcMain.on(channel, (event, ...args) => {
-      if (senderIsShell(event)) handler(...args);
+      if (senderIsShell(event) && !blockedWhileLocked(channel)) handler(...args);
     });
   const handle = handleShell;
 
@@ -233,15 +335,30 @@ function setupIpc() {
   on('sidebar:toggle', toggleSidebar);
   on('erp:logout', async () => {
     // ERP 파티션의 쿠키·저장소만 지운다. 일반 탭은 그대로.
-    await session.fromPartition(ERP_PARTITION).clearStorageData();
-    if (erpWatcher) erpWatcher.reset();
-    if (vault) vault.setUser(null, null); // 보관함도 닫고 잠금을 처음으로
-    const erp = tabs.erp();
-    if (erp) {
-      erp.view.webContents.loadURL(config.erpUrl).catch(() => {});
-      tabs.activate(erp.id);
-    }
+    await clearErpLogin();
     sendToShell('toast', 'ERP 로그인 정보를 지웠습니다.');
+  });
+
+  // 오른쪽 구글·네이버 창
+  on('portal:toggle', () => {
+    portal.setOpen(!portal.open);
+    writeUi({ portalOpen: portal.open });
+    layout();
+  });
+  on('portal:action', (req) => portal.action(Number(req?.pane), String(req?.action || '')));
+
+  // 로그인 상태 보호(자리 비움·다시 로그인)
+  handle('guard:get', () => guard.view());
+  handle('guard:save', (req) => guard.save(String(req?.role || ''), req?.policy || {}));
+  handle('guard:reset', (role) => guard.reset(String(role || '')));
+  handle('guard:lock', () => {
+    guard.lock('직접 잠가서');
+    return { ok: true };
+  });
+  handle('guard:unlock', (req) => guard.unlock(String(req?.method || 'hello'), String(req?.pin || '')));
+  handle('guard:clear-web', async () => {
+    await clearWebLogins();
+    return { ok: true, message: '일반 탭을 닫고 일반 탭 로그인(구글·네이버 등)을 지웠어요.' };
   });
 
   // AI: 사용자가 사이드패널에서 누를 때만 탭 글을 읽는다.
@@ -442,14 +559,19 @@ async function saveXlsx(tables, title, kind, skipped) {
 
 // ---------- 단축키 ----------
 function setupMenu() {
+  // 화면이 잠겨 있으면 단축키도 듣지 않는다(잠금 풀기는 셸 화면에서).
+  const ok = (fn) => () => {
+    if (guard && guard.locked) return;
+    fn();
+  };
   const template = [
     {
       label: '파일',
       submenu: [
-        { label: '새 탭', accelerator: 'CmdOrCtrl+T', click: () => tabs.createWebTab('about:blank') },
-        { label: '탭 닫기', accelerator: 'CmdOrCtrl+W', click: () => tabs.active() && tabs.close(tabs.activeId) },
-        { label: '주소창으로', accelerator: 'CmdOrCtrl+L', click: () => sendToShell('focus-address') },
-        { label: 'ERP 탭으로', accelerator: 'CmdOrCtrl+1', click: () => tabs.erp() && tabs.activate(tabs.erpId) },
+        { label: '새 탭', accelerator: 'CmdOrCtrl+T', click: ok(() => tabs.createWebTab('about:blank')) },
+        { label: '탭 닫기', accelerator: 'CmdOrCtrl+W', click: ok(() => tabs.active() && tabs.close(tabs.activeId)) },
+        { label: '주소창으로', accelerator: 'CmdOrCtrl+L', click: ok(() => sendToShell('focus-address')) },
+        { label: 'ERP 탭으로', accelerator: 'CmdOrCtrl+1', click: ok(() => tabs.erp() && tabs.activate(tabs.erpId)) },
         { type: 'separator' },
         { role: 'quit', label: '끝내기' },
       ],
@@ -457,12 +579,13 @@ function setupMenu() {
     {
       label: '보기',
       submenu: [
-        { label: '새로고침', accelerator: 'F5', click: () => tabs.active()?.view.webContents.reload() },
-        { label: '뒤로', accelerator: 'Alt+Left', click: () => tabs.active()?.view.webContents.navigationHistory.goBack() },
-        { label: '앞으로', accelerator: 'Alt+Right', click: () => tabs.active()?.view.webContents.navigationHistory.goForward() },
+        { label: '새로고침', accelerator: 'F5', click: ok(() => tabs.active()?.view.webContents.reload()) },
+        { label: '뒤로', accelerator: 'Alt+Left', click: ok(() => tabs.active()?.view.webContents.navigationHistory.goBack()) },
+        { label: '앞으로', accelerator: 'Alt+Right', click: ok(() => tabs.active()?.view.webContents.navigationHistory.goForward()) },
         { label: 'AI 옆 창', accelerator: 'CmdOrCtrl+Shift+A', click: toggleSidebar },
+        { label: '지금 잠그기', accelerator: 'CmdOrCtrl+Shift+L', click: () => guard && guard.lock('직접 잠가서') },
         { type: 'separator' },
-        { label: '개발자 도구(탭)', accelerator: 'F12', click: () => tabs.active()?.view.webContents.toggleDevTools() },
+        { label: '개발자 도구(탭)', accelerator: 'F12', click: ok(() => tabs.active()?.view.webContents.toggleDevTools()) },
       ],
     },
   ];
