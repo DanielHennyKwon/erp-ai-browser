@@ -283,6 +283,50 @@ class VaultService {
     this.lock.touch();
   }
 
+  // ---------- 편하게 쓰기 설정(0.8.1) ----------
+  // autoFill: 저장된 사이트의 로그인 화면이 뜨면 아이디·비밀번호를 바로 채움(계정이 하나일 때). 기본 켬.
+  // logoutMin: 보관함으로 로그인한 사이트를 이 시간(분)이 지나면 로그아웃(그 사이트 로그인 정보 지우기). 0이면 끔. 기본 30분.
+  prefs() {
+    const f = (this.user && this.user.lockFile) || {};
+    return { autoFill: f.autoFill !== false, logoutMin: LOGOUT_CHOICES.includes(f.logoutMin) ? f.logoutMin : 30 };
+  }
+
+  setPrefs({ autoFill, logoutMin }) {
+    const u = this._need();
+    if (autoFill !== undefined) u.lockFile.autoFill = !!autoFill;
+    if (logoutMin !== undefined) {
+      const m = Number(logoutMin);
+      if (!LOGOUT_CHOICES.includes(m)) throw new Error('자동 로그아웃 시간을 목록에서 골라 주세요');
+      u.lockFile.logoutMin = m;
+    }
+    u.store.write('lock', u.lockFile);
+    this._emit('prefs');
+    return this.prefs();
+  }
+
+  // 사이트를 열 때 바로 채울 계정(자동 채우기가 켜져 있고, 이 사이트 계정이 하나이고, 채울 수 있을 때)
+  autoFillId(url) {
+    if (!this.prefs().autoFill) return null;
+    const plan = this.focusPlan(url);
+    return plan && plan.action === 'fill' ? plan.id : null;
+  }
+
+  // 이 사이트에 저장된 로그인이 있는가(자동 로그아웃 대상인지)
+  hasSite(url) {
+    if (!this.user) return false;
+    const origin = L.originOf(url, { allowHttp: true });
+    return !!origin && L.forOrigin(this.user.logins, origin).length > 0;
+  }
+
+  // 보관함 목록에서 [열고 로그인]: 열 주소와 사이트(비밀번호는 넘기지 않는다)
+  async loginTarget(id) {
+    await this._requireView();
+    const e = this.user.logins.entries.find((x) => x.id === String(id));
+    if (!e) throw new Error('항목을 찾지 못했어요');
+    if (!/^https:/.test(e.origin)) throw new Error('https 사이트만 자동 로그인할 수 있어요');
+    return { id: e.id, origin: e.origin, host: L.hostLabel(e.origin), url: e.loginUrl || e.origin };
+  }
+
   // ---------- 비밀번호 목록 (잠금 풀린 뒤만) ----------
 
   async loginList() {
@@ -335,6 +379,7 @@ class VaultService {
 
   // 탭에서 로그인 폼을 보냈을 때. 저장을 물을지 정한다. (아직 저장하지 않는다)
   captured({ url, username, password }) {
+    // 반환: null(묻지 않음) / { kind:'same', origin, host }(이미 저장됨 = 저장된 계정으로 로그인) / { kind:'new'|'update', ... }
     if (!this.user || !this.cipher.available()) return null;
     const origin = L.originOf(url); // https만
     if (!origin || !password) return null;
@@ -345,15 +390,17 @@ class VaultService {
       const e = d.entries.find((x) => x.id === c.id);
       if (e) {
         e.lastUsed = this.now();
+        const lu = L.cleanLoginUrl(url, e.origin);
+        if (lu && !e.loginUrl) e.loginUrl = lu;
         try {
           this.user.store.write('logins', d);
         } catch {
           /* 사용 시각은 못 남겨도 됨 */
         }
       }
-      return null;
+      return { kind: 'same', origin, host: L.hostLabel(origin) };
     }
-    return { kind: c.kind, origin, host: L.hostLabel(origin), username: String(username || '').slice(0, 300), password };
+    return { kind: c.kind, origin, host: L.hostLabel(origin), username: String(username || '').slice(0, 300), password, loginUrl: L.cleanLoginUrl(url, origin) };
   }
 
   // 0.6.3부터 저장 전에 따로 정할 것이 없다(ERP 로그인으로 확인된 사람의 보관함, 원하면 보관함 비밀번호).
@@ -366,7 +413,7 @@ class VaultService {
     const u = this._need();
     const blocked = await this.saveBlocker();
     if (blocked) throw Object.assign(new Error(blocked), { code: 'need-pin' });
-    const r = L.upsert(u.logins, { origin: p.origin, username: p.username, password: p.password }, this.now());
+    const r = L.upsert(u.logins, { origin: p.origin, username: p.username, password: p.password, loginUrl: p.loginUrl }, this.now());
     r.entry.lastUsed = this.now();
     this._saveLogins();
     return r.action;
@@ -431,9 +478,11 @@ class VaultService {
   }
 }
 
+const LOGOUT_CHOICES = [0, 10, 30, 60, 120, 240];
+
 function today(ms) {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-module.exports = { VaultService };
+module.exports = { VaultService, LOGOUT_CHOICES };

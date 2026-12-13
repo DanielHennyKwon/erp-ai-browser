@@ -303,7 +303,7 @@ test('보관함(0.6.3): ERP 로그인만으로 열림, 저장 묻기·바로 저
   const p = v.captured({ url: 'https://shop.example/login', username: 'kim', password: 's3cret!' });
   assert.equal(p.kind, 'new');
   assert.equal(await v.saveCaptured(p), 'added'); // 보관함 비밀번호 없이도 저장
-  assert.equal(v.captured({ url: 'https://shop.example/x', username: 'kim', password: 's3cret!' }), null); // 같으면 안 물음
+  assert.equal(v.captured({ url: 'https://shop.example/x', username: 'kim', password: 's3cret!' }).kind, 'same'); // 같으면 안 묻고 로그인만 알림(0.8.1)
   assert.equal(v.captured({ url: 'https://shop.example/x', username: 'kim', password: 'new-pw' }).kind, 'update');
   assert.equal(v.captured({ url: 'http://shop.example/x', username: 'kim', password: 'zz' }), null); // http는 안 받음
   const list = await v.loginList();
@@ -472,4 +472,49 @@ test('구글·네이버 탭(0.6.3): 기본 탭, 설정, 이미 열린 탭 찾기
   assert.equal(ST.findTabFor(tabs, 'https://www.google.com/'), tabs[2]);
   assert.equal(ST.findTabFor(tabs, 'https://www.naver.com/'), tabs[1]);
   assert.equal(ST.findTabFor(tabs, 'https://www.daum.net/'), null);
+});
+
+
+test('보관함(0.8.1): 자동 채우기·자동 로그아웃 설정, 로그인 화면 주소, 열고 로그인', async () => {
+  const { v, session } = service();
+  v.setUser(session, { ok: true });
+  assert.deepEqual(v.prefs(), { autoFill: true, logoutMin: 30 }); // 기본: 자동 채우기 켬, 30분 뒤 로그아웃
+  const p = v.captured({ url: 'https://shop.example/member/login?token=abc#x', username: 'kim', password: 'pw!' });
+  await v.saveCaptured(p);
+  const e = (await v.loginList()).entries[0];
+  assert.equal(e.loginUrl, 'https://shop.example/member/login'); // 물음표 뒤(토큰)는 남기지 않음
+  assert.equal(v.autoFillId('https://shop.example/member/login'), e.id);
+  assert.equal(v.hasSite('https://www.shop.example/'), true);
+  assert.deepEqual(await v.loginTarget(e.id), { id: e.id, origin: 'https://shop.example', host: 'shop.example', url: 'https://shop.example/member/login' });
+  v.setPrefs({ autoFill: false, logoutMin: 60 });
+  assert.equal(v.autoFillId('https://shop.example/member/login'), null);
+  assert.equal(v.prefs().logoutMin, 60);
+  assert.throws(() => v.setPrefs({ logoutMin: 7 }));
+  // 계정이 둘이면 자동으로 채우지 않고 고르게 함
+  v.setPrefs({ autoFill: true });
+  await v.loginOp('add', { origin: 'https://shop.example', username: 'lee', password: 'q' });
+  assert.equal(v.autoFillId('https://shop.example/member/login'), null);
+  // 다른 사이트 주소는 로그인 화면 주소로 남기지 않음
+  assert.equal(L.cleanLoginUrl('https://evil.example/login', 'https://shop.example'), '');
+});
+
+test('자동 로그아웃(0.8.1): 그 사이트와 상위 도메인 쿠키만 지움', async () => {
+  const { hostMatches, siteKey, clearSiteLogin } = require('../src/main/vault-ui.js');
+  assert.equal(siteKey('https://www.naver.com/x'), 'naver.com');
+  assert.equal(hostMatches('.naver.com', 'nid.naver.com'), true);
+  assert.equal(hostMatches('nid.naver.com', 'naver.com'), true);
+  assert.equal(hostMatches('.google.com', 'naver.com'), false);
+  assert.equal(hostMatches('.com', 'naver.com'), false);
+  const removed = [];
+  const cleared = [];
+  const ses = {
+    cookies: {
+      get: async () => [{ domain: '.naver.com', name: 'NID_AUT', path: '/', secure: true }, { domain: '.google.com', name: 'SID', path: '/', secure: true }],
+      remove: async (url, name) => removed.push(`${url} ${name}`),
+    },
+    clearStorageData: async (o) => cleared.push(o.origin),
+  };
+  assert.equal(await clearSiteLogin(ses, 'nid.naver.com'), 1);
+  assert.deepEqual(removed, ['https://naver.com/ NID_AUT']);
+  assert.deepEqual(cleared, ['https://nid.naver.com', 'https://www.nid.naver.com']);
 });

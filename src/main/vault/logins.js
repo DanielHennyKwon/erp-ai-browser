@@ -45,6 +45,18 @@ function hostLabel(origin) {
   }
 }
 
+// 로그인 화면 주소(0.8.1): 같은 사이트의 https 주소만, 물음표·# 뒤는 뺀다(토큰이 들어갈 수 있어서).
+function cleanLoginUrl(url, origin) {
+  try {
+    const u = new URL(String(url || '').trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    if (!sameSite(u.origin, origin)) return '';
+    return (u.origin + u.pathname).slice(0, 500);
+  } catch {
+    return '';
+  }
+}
+
 function cleanEntry(raw, now = Date.now()) {
   const origin = originOf(raw && (raw.origin || raw.url), { allowHttp: true });
   const password = String((raw && raw.password) || '').slice(0, MAX_PASS);
@@ -55,6 +67,7 @@ function cleanEntry(raw, now = Date.now()) {
     username: String((raw && raw.username) || '').slice(0, MAX_USER),
     password,
     note: String((raw && raw.note) || '').slice(0, MAX_NOTE),
+    loginUrl: cleanLoginUrl(raw && raw.loginUrl, origin),
     created: Number(raw && raw.created) || now,
     updated: Number(raw && raw.updated) || now,
     lastUsed: Number(raw && raw.lastUsed) || null,
@@ -85,13 +98,15 @@ function classify(data, { origin, username, password }) {
   return { kind: 'update', id: hit.id };
 }
 
-function upsert(data, { origin, username, password, note }, now = Date.now()) {
+function upsert(data, { origin, username, password, note, loginUrl }, now = Date.now()) {
   const o = originOf(origin, { allowHttp: true });
   if (!o) throw new Error('사이트 주소를 확인해 주세요');
   if (!password) throw new Error('비밀번호가 비어 있어요');
   const user = String(username || '').slice(0, MAX_USER);
   const hit = data.entries.find((e) => sameSite(e.origin, o) && e.username === user);
   if (hit) {
+    const lu = loginUrl ? cleanLoginUrl(loginUrl, hit.origin) : '';
+    if (lu) hit.loginUrl = lu;
     if (hit.password === password && (note === undefined || note === hit.note)) return { action: 'same', entry: hit };
     hit.password = String(password).slice(0, MAX_PASS);
     if (note !== undefined) hit.note = String(note).slice(0, MAX_NOTE);
@@ -99,7 +114,7 @@ function upsert(data, { origin, username, password, note }, now = Date.now()) {
     return { action: 'updated', entry: hit };
   }
   if (data.entries.length >= MAX_ENTRIES) throw new Error('저장한 로그인이 너무 많아요');
-  const e = cleanEntry({ origin: o, username: user, password, note }, now);
+  const e = cleanEntry({ origin: o, username: user, password, note, loginUrl }, now);
   data.entries.push(e);
   data.never = data.never.filter((n) => !sameSite(n, o));
   return { action: 'added', entry: e };
@@ -137,7 +152,7 @@ function lockedView(data) {
 // 잠금이 풀린 뒤 화면용. 비밀번호는 [보기]를 눌렀을 때 따로 받는다.
 function unlockedView(data) {
   return data.entries
-    .map((e) => ({ id: e.id, origin: e.origin, host: hostLabel(e.origin), username: e.username, note: e.note, updated: e.updated, lastUsed: e.lastUsed }))
+    .map((e) => ({ id: e.id, origin: e.origin, host: hostLabel(e.origin), username: e.username, note: e.note, updated: e.updated, lastUsed: e.lastUsed, loginUrl: e.loginUrl || '' }))
     .sort((a, b) => a.host.localeCompare(b.host) || a.username.localeCompare(b.username));
 }
 
@@ -217,6 +232,7 @@ function toPasswordCsv(data) {
 }
 
 module.exports = {
+  cleanLoginUrl,
   originOf,
   sameSite,
   hostLabel,

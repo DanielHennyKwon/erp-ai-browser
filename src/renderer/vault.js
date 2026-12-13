@@ -187,7 +187,8 @@ async function renderPasswords(lock) {
     h('button', { onclick: async (e) => { const r = await act(e.currentTarget, () => call(api.pwImport())); if (r && !r.canceled) toast(`${r.file}: 새로 ${r.added}개, 바꾼 것 ${r.updated}개, 같은 것 ${r.same}개` + (r.skipped ? `, 건너뜀 ${r.skipped}개` : '')); reload(); } }, 'CSV 가져오기'),
     h('button', { onclick: async (e) => { const r = await act(e.currentTarget, () => call(api.pwExport())); if (r && r.saved) toast(`${r.saved}로 저장했어요. 옮긴 뒤에는 파일을 지워 주세요`); } }, 'CSV 내보내기'),
     h('span', { class: 'sp' }),
-    pinMode ? h('button', { onclick: async (e) => { await act(e.currentTarget, () => call(api.lockNow())); render(); } }, '🔒 지금 잠그기') : h('button', { onclick: () => go('settings') }, '⚙ 보관함 비밀번호'),
+    pinMode ? h('button', { onclick: async (e) => { await act(e.currentTarget, () => call(api.lockNow())); render(); } }, '🔒 지금 잠그기') : null,
+    h('button', { onclick: () => go('settings') }, '⚙ 설정'),
   );
   const rows = data.entries.map((e) => pwRow(e));
   const table = h(
@@ -201,7 +202,7 @@ async function renderPasswords(lock) {
     : null;
   put(
     h('h2', {}, '🔒 비밀번호 보관함'),
-    h('p', { class: 'sub' }, `저장한 로그인 ${data.entries.length}개. ` + (pinMode ? '보관함 비밀번호로 열었어요. 5분 동안 아무것도 안 하면 다시 잠겨요.' : 'ERP 로그인으로 확인된 내 보관함이에요. 원하면 [잠금 설정]에서 보관함 비밀번호를 정할 수 있어요.')),
+    h('p', { class: 'sub' }, `저장한 로그인 ${data.entries.length}개. 사이트 이름이나 [로그인]을 누르면 그 사이트를 새 탭으로 열고 자동으로 로그인해요. ` + (pinMode ? '보관함 비밀번호로 열었어요. 5분 동안 아무것도 안 하면 다시 잠겨요.' : 'ERP 로그인으로 확인된 내 보관함이라 따로 비밀번호가 없어요.')),
     section === 'unlock-fill' ? h('div', { class: 'okbox' }, '보관함을 열었어요. 탭으로 돌아가 아이디 칸을 누르거나 [🔑 보관함]을 누르면 채워져요.') : null,
     bar,
     h('div', { id: 'addbox' }),
@@ -238,11 +239,16 @@ function pwRow(e) {
     showBtn.textContent = '숨기기';
     setTimeout(() => { if (shown) { pwCell.textContent = '••••••••'; shown = false; showBtn.textContent = '보기'; } }, 20000);
   } }, '보기');
+  const login = async (ev) => {
+    const r = await act(ev.currentTarget, () => call(api.pwLogin(e.id)));
+    if (r) toast(`${r.host}를 열었어요. 로그인 화면이 뜨면 채우고 로그인해요`);
+  };
   return h('tr', {},
-    h('td', { title: e.origin }, e.host),
+    h('td', { title: (e.loginUrl || e.origin) + ' · 누르면 열고 로그인' }, h('a', { href: '#', class: 'site', onclick: (ev) => { ev.preventDefault(); login(ev); } }, e.host)),
     h('td', {}, e.username || h('span', { class: 'muted' }, '(없음)')),
     pwCell,
     h('td', {},
+      h('button', { class: 'pri sm', onclick: login, disabled: !/^https:/.test(e.origin) }, '로그인'), ' ',
       showBtn, ' ',
       h('button', { class: 'sm', title: '30초 뒤 클립보드에서 지워요', onclick: async (ev) => { if (await act(ev.currentTarget, () => call(api.pwCopy(e.id)))) toast('복사했어요. 30초 뒤 클립보드에서 지워요'); } }, '복사'), ' ',
       h('button', { class: 'sm', onclick: () => { editing = e.id; render(); } }, '고치기'), ' ',
@@ -322,18 +328,37 @@ function pinForm(lock) {
 function renderSettings(st) {
   const lock = st.lock;
   const pinMode = lock.mode === 'pin';
-  const parts = [h('h2', {}, '⚙ 잠금 설정'), h('p', { class: 'sub' }, `암호화: ${st.crypto}. 파일은 이 PC의 앱 데이터 폴더에 ERP 사용자별로 따로 있어요.`)];
+  const parts = [h('h2', {}, '⚙ 보관함 설정'), h('p', { class: 'sub' }, `암호화: ${st.crypto}. 파일은 이 PC의 앱 데이터 폴더에 ERP 사용자별로 따로 있어요.`)];
+  // 편하게 쓰기(0.8.1): 자동 채우기, 자동 로그아웃
+  const easy = h('div', { class: 'card' }, h('h3', {}, '편하게 쓰기'));
+  parts.push(easy);
+  call(api.prefsGet()).then((p) => {
+    if (!p) return;
+    const fill = h('input', { type: 'checkbox' });
+    fill.checked = !!p.autoFill;
+    fill.addEventListener('change', async () => { const r = await call(api.prefsSet({ autoFill: fill.checked })); if (r) toast(fill.checked ? '저장된 사이트에 가면 아이디·비밀번호를 바로 채워요' : '아이디 칸을 누를 때만 채워요'); });
+    const sel = h('select', {}, ...[[0, '끄기'], [10, '10분'], [30, '30분'], [60, '1시간'], [120, '2시간'], [240, '4시간']].map(([m, t]) => { const o = h('option', { value: String(m) }, t); if (m === p.logoutMin) o.selected = true; return o; }));
+    sel.addEventListener('change', async () => { const r = await call(api.prefsSet({ logoutMin: Number(sel.value) })); if (r) toast(r.logoutMin ? `보관함으로 로그인한 사이트는 ${sel.options[sel.selectedIndex].text} 뒤 자동 로그아웃해요` : '자동 로그아웃을 껐어요'); });
+    easy.append(
+      h('label', { class: 'row' }, fill, ' 저장된 사이트에 가면 아이디·비밀번호 자동 입력 (계정이 여럿이면 고르는 줄이 떠요)'),
+      h('div', { class: 'row' }, h('span', {}, '보관함 계정으로 로그인한 사이트 자동 로그아웃: '), sel),
+      h('p', { class: 'muted' }, '로그인하고 정한 시간이 지나면 그 사이트의 로그인 정보(쿠키)를 지우고 탭을 새로 고쳐요. 다른 사이트는 그대로예요. 아이디·비밀번호를 넣으면 저장할지 늘 여쭤봐요(저장을 묻지 않기로 한 사이트는 빼고).'),
+    );
+    if (p.timers && p.timers.length) {
+      easy.append(h('h3', {}, '로그아웃 예정'), ...p.timers.map((x) => h('div', { class: 'row' }, h('span', {}, `${x.host} · ${new Date(x.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}`), h('button', { class: 'sm', onclick: async (ev) => { await act(ev.currentTarget, () => call(api.logoutNow(x.host))); render(); } }, '지금 로그아웃'))));
+    }
+  });
   parts.push(
     h('div', { class: 'card' },
-      h('h3', {}, '보관함을 여는 방법'),
+      h('h3', {}, '보관함을 여는 방법 (기본: 비밀번호 없음)'),
       h('p', {}, h('b', {}, pinMode ? '지금: ERP 로그인 + 보관함 비밀번호' : '지금: ERP 로그인만')),
       h('p', { class: 'muted' }, 'ERP에 로그인해서 서버가 누구인지 확인해 준 뒤에만 그 사람의 보관함이 열려요. 로그아웃하거나 다른 사람이 로그인하면 바로 닫혀요.'),
       pinMode
         ? h('p', { class: 'muted' }, '보관함 비밀번호를 정해 두셔서, 로그인 뒤에도 보관함을 볼 때(5분마다)와 앱을 켠 뒤 처음 자동 채우기를 할 때 보관함 비밀번호를 받아요.')
-        : h('p', { class: 'muted' }, '여럿이 같은 Windows 계정을 쓰거나 로그인한 채 자리를 비우는 일이 있으면, 보관함 비밀번호를 정해 두는 것을 권해요.'),
+        : h('p', { class: 'muted' }, '따로 비밀번호 없이 ERP 로그인만으로 열려요. 여럿이 같은 Windows 계정을 쓰는 것처럼 특별한 사정이 있을 때만 아래에서 보관함 비밀번호를 정하세요.'),
     ),
   );
-  const pinCard = h('div', { class: 'card' }, h('h3', {}, pinMode ? '보관함 비밀번호 바꾸기·없애기' : '보관함 비밀번호 정하기(선택)'));
+  const pinCard = h('details', { class: 'card', ...(pinMode ? { open: '' } : {}) }, h('summary', {}, pinMode ? '보관함 비밀번호 바꾸기·없애기' : '보관함 비밀번호 정하기 (선택, 특별한 사정이 있을 때만)'));
   pinCard.append(h('p', { class: 'muted' }, 'ERP 비밀번호와 다르게 정해 주세요. 이 PC에만 저장해(되돌릴 수 없게 바꿔서) 잊으면 되찾을 수 없어요.'));
   if (lock.pinWait) pinCard.append(h('div', { class: 'warn' }, `여러 번 틀려서 ${lock.pinWait}초 뒤에 다시 할 수 있어요.`));
   pinCard.append(...pinForm(lock));
@@ -344,7 +369,7 @@ function renderSettings(st) {
       h('ul', {},
         h('li', {}, '비밀번호는 이 PC에만 암호화해 저장하고 ERP 서버·AI로 보내지 않아요. AI 옆 창과 맡기기는 이 창을 읽지 못해요.'),
         h('li', {}, 'Windows 암호화(DPAPI)라 다른 Windows 계정이나 다른 PC로 파일을 옮기면 열리지 않아요.'),
-        h('li', {}, '사이트에서 로그인하면 저장할지 묻고, 아이디 칸을 누르면 저장된 아이디·비밀번호를 채워요(빈 칸에만).'),
+        h('li', {}, '사이트에서 로그인하면 저장할지 묻고, 저장된 사이트에 가면 아이디·비밀번호를 채워요(빈 칸에만). 보관함 목록에서 사이트를 누르면 열고 로그인까지 해요.'),
         h('li', {}, '다른 브라우저의 비밀번호 저장소를 직접 열지는 않아요. 옮기려면 그 브라우저에서 비밀번호 CSV를 내보낸 뒤 가져오기를 쓰세요.'),
         h('li', {}, 'ERP 로그인 화면(ERP 탭)의 비밀번호는 저장하지 않아요.'),
       ),
