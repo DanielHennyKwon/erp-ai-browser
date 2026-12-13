@@ -71,8 +71,9 @@
       <div class="brand"><span class="spark">✦</span><strong>AI 도우미</strong></div>
       <span id="ai-status"></span>
     </div>
-    <!-- 어떤 AI로 물을지(0.7.0): ERP 연결 AI(서버 경유) 또는 내 ChatGPT 구독(이 PC에서 OpenAI로 바로) -->
-    <div id="ai-source" class="ai-source">
+    <p class="ai-note">답은 Claude(생성형 AI)가 만든 참고 자료예요. 사실과 다를 수 있으니 확인해 주세요.</p>
+    <!-- 어떤 AI로 물을지(0.7.0): ERP 연결 AI(서버 경유) 또는 내 ChatGPT 구독. 0.7.1부터 기본 숨김(본사 AI는 Claude API만) -->
+    <div id="ai-source" class="ai-source" hidden>
       <label for="ai-source-sel">AI</label>
       <select id="ai-source-sel">
         <option value="erp">ERP 연결 AI</option>

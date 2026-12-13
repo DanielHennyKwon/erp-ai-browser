@@ -1,9 +1,11 @@
 {
   "erpUrl": "https://smb-tax-erp.vercel.app/",
   "erpExtraHostSuffixes": [".supabase.co"],
+  "erpLoginHosts": ["kauth.kakao.com", "accounts.kakao.com", "nid.naver.com", "accounts.google.com"],
   "erpSupabaseUrl": "https://lfbctqzntqhmpsxlxjxo.supabase.co",
   "erpPublishableKey": "sb_publishable_WKaDw1B9up00BsRet2UPGA_LAv5xfgi",
   "aiEndpoint": "https://lfbctqzntqhmpsxlxjxo.supabase.co/functions/v1/ai-browser",
   "searchUrl": "https://www.google.com/search?q=",
-  "maxPageChars": 20000
+  "maxPageChars": 20000,
+  "allowChatGpt": false
 }

@@ -347,13 +347,16 @@ function tabMenu(id, pos) {
 }
 
 // ---------- 내 ChatGPT 구독(0.7.0) ----------
+// 0.7.1: 본사 방침(AI는 Claude API만)에 따라 기본은 숨김. 설정 allowChatGpt: true일 때만 쓸 수 있다.
+const chatGptAllowed = () => config.allowChatGpt === true;
 function usingChatGpt() {
+  if (!chatGptAllowed()) return false;
   const st = chatgpt ? chatgpt.state() : null;
   return !!(st && st.connected && st.use && erpConfirmed());
 }
 function sendChatGpt() {
   if (!chatgpt) return;
-  sendToShell('chatgpt', { ...chatgpt.state(), erp: erpConfirmed() });
+  sendToShell('chatgpt', { ...chatgpt.state(), erp: erpConfirmed(), allowed: chatGptAllowed() });
 }
 function openChatGptWindow(url) {
   const w = new BrowserWindow({
@@ -524,8 +527,9 @@ function setupIpc() {
   on('tab:menu', (req) => tabMenu(req && req.id, req));
 
   // 내 ChatGPT 구독(0.7.0)
-  handle('chatgpt:state', () => ({ ...chatgpt.state(), erp: erpConfirmed() }));
+  handle('chatgpt:state', () => ({ ...chatgpt.state(), erp: erpConfirmed(), allowed: chatGptAllowed() }));
   handle('chatgpt:connect', async () => {
+    if (!chatGptAllowed()) return { ok: false, message: '이 브라우저의 AI는 Claude만 씁니다.' };
     if (!erpConfirmed()) return { ok: false, message: 'ERP에 로그인한 뒤 연결할 수 있어요.' };
     sendChatGpt();
     const p = chatgpt.connect();
