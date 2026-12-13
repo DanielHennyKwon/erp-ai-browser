@@ -17,6 +17,7 @@ const { makeSafeStorageCipher } = require('./vault/store');
 const { VaultUi } = require('./vault-ui');
 const TG = require('./tax-guide');
 const EG = require('./erp-guide');
+const AT = require('./asset-tax');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
@@ -306,12 +307,24 @@ function setupIpc() {
     const t = tabs.active();
     const url = t ? t.view.webContents.getURL() : '';
     const hit = TG.match(t ? t.view.webContents.getTitle() : '');
-    return { taxes: TG.list(), site: TG.taxSiteOf(url), suggest: hit ? hit.id : null };
+    return { taxes: TG.list(), site: TG.taxSiteOf(url), suggest: hit ? (hit.group === 'asset' ? 'asset' : hit.id) : 'asset' };
   });
   handle('guide:get', (id) => {
     const t = TG.get(String(id || ''));
     return t ? { ok: true, id: t.id, name: t.name, site: t.site, markdown: TG.toMarkdown(t) } : { ok: false, message: '그 세목 안내가 없어요.' };
   });
+  // 양도·상속·증여 통합 메뉴: 세목 → 신고 유형 → 경로·기한·단계·첨부·확인할 것 (이 PC 안 정리본, AI로 보내지 않음)
+  handle('asset:menu', () => AT.menu());
+  handle('asset:view', (req) => AT.view(String(req?.tax || ''), String(req?.type || '')) || null);
+  handle('asset:due', (req) => {
+    const r = AT.dueDate(String(req?.tax || ''), String(req?.type || ''), String(req?.date || ''));
+    if (!r.ok) return r;
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    return { ...r, daysLeft: AT.daysLeft(r.date, today) };
+  });
+  handle('asset:goal', (req) => AT.agentGoal(String(req?.tax || ''), String(req?.type || '')));
+
   // 홈택스·위택스 첫 화면만 새 탭으로 연다(다른 주소는 받지 않음).
   on('guide:open', (site) => {
     const url = site === 'wetax' ? TG.WETAX_HOME : TG.HOMETAX_HOME;
