@@ -768,14 +768,18 @@ $('question').addEventListener('keydown', (e) => {
 function showPane(which) {
   $('seg-ask').classList.toggle('on', which === 'ask');
   $('seg-agent').classList.toggle('on', which === 'agent');
+  $('seg-routines').classList.toggle('on', which === 'routines');
   $('pane-ask').hidden = which !== 'ask';
   $('pane-agent').hidden = which !== 'agent';
+  $('pane-routines').hidden = which !== 'routines';
   $('pane-guard').hidden = which !== 'guard';
+  if (which === 'routines') api.routinesGet().then(renderRoutines).catch(() => {});
   if (which === 'ask') $('question').focus();
   else if (which === 'agent') $('agent-goal-input').focus();
 }
 $('seg-ask').addEventListener('click', () => showPane('ask'));
 $('seg-agent').addEventListener('click', () => showPane('agent'));
+$('seg-routines').addEventListener('click', () => showPane('routines'));
 
 // ---------- 맡기기 ----------
 const STATUS_TEXT = { running: 'AI가 일하는 중', waiting: '확인을 기다려요', asking: '여쭤볼 것이 있어요', done: '끝', stopped: '멈춤', failed: '못 끝냄' };
@@ -1226,3 +1230,272 @@ $('guard-clear-web').addEventListener('click', async () => {
   const r = await api.guardClearWeb();
   toast((r && r.message) || '지웠어요.');
 });
+
+// ---------- 업무 지시함·루틴(0.8.0) ----------
+const RT_DAYS = ['일', '월', '화', '수', '목', '금', '토'];
+let rtState = null;
+let rtEditBlock = '';
+let rtEditSet = '';
+let rtPicked = [];
+
+function rtTrigText(t) {
+  if (!t || t.type === 'none') return '직접 실행';
+  if (t.type === 'daily') {
+    const days = Array.isArray(t.days) && t.days.length && t.days.length < 7 ? t.days.map((d) => RT_DAYS[d]).join('·') : '매일';
+    return `${days} ${t.at}`;
+  }
+  if (t.type === 'every') return `${t.minutes}분마다`;
+  if (t.type === 'site') return `${t.host} 열면`;
+  return '직접 실행';
+}
+function rtWhen(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function rtBtn(label, cls, fn, title) {
+  const b = el('button', cls || 'link', label);
+  if (title) b.title = title;
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    fn();
+  });
+  return b;
+}
+function rtModeTag(mode) {
+  return el('span', `rt-tag ${mode}`, mode === 'ask' ? '물어보기' : '맡기기');
+}
+function rtResult(res) {
+  if (res && res.error) toast(res.error);
+  if (res) renderRoutines(res);
+}
+function rtRunText(text, mode) {
+  if (mode === 'ask') {
+    showPane('ask');
+    $('question').value = text;
+    $('ask-form').requestSubmit();
+  } else startAgent(text);
+}
+
+function renderRoutines(st) {
+  rtState = st;
+  const off = !st || !st.ok;
+  $('rt-off').hidden = !off;
+  $('rt-body').hidden = off;
+  if (off) {
+    $('rt-off').textContent = (st && st.message) || '지시함을 불러오지 못했어요.';
+    return;
+  }
+  // 도는 중
+  const run = st.running;
+  $('rt-running').hidden = !run;
+  if (run) $('rt-running').textContent = `루틴 '${run.name}' 도는 중 (${run.step}/${run.total}). 확인할 단계가 오면 [맡기기]에서 기다려요.`;
+  // 최근 지시
+  const hl = $('rt-history');
+  hl.textContent = '';
+  $('rt-h-count').textContent = st.history.length ? String(st.history.length) : '';
+  $('rt-h-clear').hidden = !st.history.length;
+  if (!st.history.length) hl.appendChild(el('li', 'rt-empty', '아직 내린 지시가 없어요.'));
+  for (const h of st.history.slice(0, 50)) {
+    const li = el('li', 'rt-item');
+    const top = el('div', 'rt-top');
+    top.appendChild(rtModeTag(h.mode));
+    top.appendChild(el('span', 'rt-meta', `${rtWhen(h.at)}${h.host ? ' · ' + h.host : ''}${h.count > 1 ? ` · ${h.count}번` : ''}`));
+    li.appendChild(top);
+    const txt = el('div', 'rt-text', h.text);
+    li.appendChild(txt);
+    const acts = el('div', 'rt-acts');
+    acts.appendChild(rtBtn('다시 실행', 'link', () => rtRunText(h.text, h.mode)));
+    acts.appendChild(rtBtn('고쳐서 실행', 'link', () => {
+      if (h.mode === 'ask') {
+        showPane('ask');
+        $('question').value = h.text;
+        $('question').focus();
+      } else {
+        showPane('agent');
+        $('agent-goal-input').value = h.text;
+      }
+    }));
+    acts.appendChild(rtBtn('마디로 저장', 'link', async () => rtResult(await api.routinesBlockSave({ fromHistory: h.id }))));
+    acts.appendChild(rtBtn('삭제', 'link danger', async () => rtResult(await api.routinesHistoryDel(h.id))));
+    li.appendChild(acts);
+    hl.appendChild(li);
+  }
+  // 마디
+  const bl = $('rt-blocks');
+  bl.textContent = '';
+  $('rt-b-count').textContent = st.blocks.length ? String(st.blocks.length) : '';
+  if (!st.blocks.length) bl.appendChild(el('li', 'rt-empty', '저장한 마디가 없어요. 최근 지시에서 [마디로 저장]하거나 새로 만드세요.'));
+  for (const b of st.blocks) {
+    const li = el('li', 'rt-item');
+    const top = el('div', 'rt-top');
+    top.appendChild(rtModeTag(b.mode));
+    top.appendChild(el('b', 'rt-name', b.name));
+    li.appendChild(top);
+    li.appendChild(el('div', 'rt-text', b.text));
+    const acts = el('div', 'rt-acts');
+    acts.appendChild(rtBtn('실행', 'link', () => rtRunText(b.text, b.mode)));
+    acts.appendChild(rtBtn('고치기', 'link', () => rtOpenBlockForm(b)));
+    acts.appendChild(rtBtn('삭제', 'link danger', async () => {
+      const used = st.sets.filter((s) => s.blockIds.includes(b.id)).map((s) => s.name);
+      if (!confirm(used.length ? `'${b.name}' 마디를 지울까요? 세트(${used.join(', ')})에서도 빠져요.` : `'${b.name}' 마디를 지울까요?`)) return;
+      rtResult(await api.routinesBlockDel(b.id));
+    }));
+    li.appendChild(acts);
+    bl.appendChild(li);
+  }
+  // 세트
+  const sl = $('rt-sets');
+  sl.textContent = '';
+  $('rt-s-count').textContent = st.sets.length ? String(st.sets.length) : '';
+  if (!st.sets.length) sl.appendChild(el('li', 'rt-empty', '세트가 없어요. 마디를 묶어 [+ 새 세트]로 만드세요.'));
+  const byId = new Map(st.blocks.map((b) => [b.id, b]));
+  for (const s of st.sets) {
+    const li = el('li', 'rt-item');
+    const top = el('div', 'rt-top');
+    top.appendChild(el('b', 'rt-name', s.name));
+    const trig = el('span', `rt-trig${s.trigger.type !== 'none' && s.enabled ? ' on' : ''}`, rtTrigText(s.trigger) + (s.trigger.type !== 'none' && !s.enabled ? ' (꺼짐)' : ''));
+    top.appendChild(trig);
+    li.appendChild(top);
+    li.appendChild(el('div', 'rt-text', s.blockIds.map((id, i) => `${i + 1}. ${(byId.get(id) || {}).name || '(지운 마디)'}`).join('  ')));
+    if (s.lastRun) li.appendChild(el('div', 'rt-meta', `마지막 ${rtWhen(s.lastRun)} · ${s.lastResult || ''}`));
+    const acts = el('div', 'rt-acts');
+    acts.appendChild(rtBtn('지금 실행', 'link', async () => {
+      const r = await api.routinesRun(s.id);
+      if (r && r.message) toast(r.ok ? `'${s.name}' 끝` : r.message);
+    }));
+    if (s.trigger.type !== 'none') acts.appendChild(rtBtn(s.enabled ? '끄기' : '켜기', 'link', async () => rtResult(await api.routinesSetEnable(s.id, !s.enabled))));
+    acts.appendChild(rtBtn('고치기', 'link', () => rtOpenSetForm(s)));
+    acts.appendChild(rtBtn('삭제', 'link danger', async () => {
+      if (!confirm(`'${s.name}' 세트를 지울까요? 마디는 남아요.`)) return;
+      rtResult(await api.routinesSetDel(s.id));
+    }));
+    li.appendChild(acts);
+    sl.appendChild(li);
+  }
+  if (!$('rt-s-form').hidden) rtRenderPicker();
+}
+
+function rtOpenBlockForm(b) {
+  rtEditBlock = b ? b.id : '';
+  $('rt-b-name').value = b ? b.name : '';
+  $('rt-b-text').value = b ? b.text : '';
+  for (const r of document.querySelectorAll('input[name="rt-b-mode"]')) r.checked = r.value === (b ? b.mode : 'agent');
+  $('rt-b-form').hidden = false;
+  $('rt-b-name').focus();
+}
+$('rt-b-new').addEventListener('click', (e) => {
+  e.preventDefault();
+  rtOpenBlockForm(null);
+});
+$('rt-b-cancel').addEventListener('click', () => ($('rt-b-form').hidden = true));
+$('rt-b-save').addEventListener('click', async () => {
+  const mode = (document.querySelector('input[name="rt-b-mode"]:checked') || {}).value || 'agent';
+  const res = await api.routinesBlockSave({ id: rtEditBlock, name: $('rt-b-name').value, text: $('rt-b-text').value, mode });
+  if (res && res.error) return toast(res.error);
+  $('rt-b-form').hidden = true;
+  rtResult(res);
+});
+
+function rtRenderPicker() {
+  const byId = new Map((rtState?.blocks || []).map((b) => [b.id, b]));
+  rtPicked = rtPicked.filter((id) => byId.has(id));
+  const ol = $('rt-s-picked');
+  ol.textContent = '';
+  if (!rtPicked.length) ol.appendChild(el('li', 'rt-empty', '아래에서 마디를 골라 넣으세요.'));
+  rtPicked.forEach((id, i) => {
+    const li = el('li', 'rt-pick');
+    li.appendChild(el('span', '', byId.get(id).name));
+    if (i > 0) li.appendChild(rtBtn('▲', 'link', () => {
+      [rtPicked[i - 1], rtPicked[i]] = [rtPicked[i], rtPicked[i - 1]];
+      rtRenderPicker();
+    }, '앞으로'));
+    li.appendChild(rtBtn('빼기', 'link danger', () => {
+      rtPicked.splice(i, 1);
+      rtRenderPicker();
+    }));
+    ol.appendChild(li);
+  });
+  const sel = $('rt-s-add');
+  sel.textContent = '';
+  for (const b of rtState?.blocks || []) {
+    const o = el('option', '', `${b.name} (${b.mode === 'ask' ? '물어보기' : '맡기기'})`);
+    o.value = b.id;
+    sel.appendChild(o);
+  }
+  $('rt-s-add-btn').disabled = !sel.options.length;
+}
+function rtShowTrig() {
+  const t = $('rt-s-trig').value;
+  $('rt-s-daily').hidden = t !== 'daily';
+  $('rt-s-every').hidden = t !== 'every';
+  $('rt-s-site').hidden = t !== 'site';
+}
+function rtOpenSetForm(s) {
+  rtEditSet = s ? s.id : '';
+  rtPicked = s ? [...s.blockIds] : [];
+  $('rt-s-name').value = s ? s.name : '';
+  $('rt-s-url').value = s ? s.startUrl : '';
+  const t = s ? s.trigger : { type: 'none' };
+  $('rt-s-trig').value = t.type;
+  $('rt-s-at').value = t.type === 'daily' ? t.at : '09:00';
+  $('rt-s-min').value = t.type === 'every' ? t.minutes : 60;
+  $('rt-s-host').value = t.type === 'site' ? t.host : '';
+  const days = t.type === 'daily' && Array.isArray(t.days) && t.days.length ? t.days : [1, 2, 3, 4, 5];
+  const box = $('rt-s-days');
+  box.textContent = '';
+  RT_DAYS.forEach((d, i) => {
+    const lab = el('label', 'rt-day');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = String(i);
+    cb.checked = days.includes(i);
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(d));
+    box.appendChild(lab);
+  });
+  $('rt-s-on').checked = s ? s.enabled : true;
+  rtShowTrig();
+  rtRenderPicker();
+  $('rt-s-form').hidden = false;
+  $('rt-s-name').focus();
+}
+$('rt-s-new').addEventListener('click', (e) => {
+  e.preventDefault();
+  rtOpenSetForm(null);
+});
+$('rt-s-trig').addEventListener('change', rtShowTrig);
+$('rt-s-add-btn').addEventListener('click', () => {
+  const id = $('rt-s-add').value;
+  if (id) {
+    rtPicked.push(id);
+    rtRenderPicker();
+  }
+});
+$('rt-s-cancel').addEventListener('click', () => ($('rt-s-form').hidden = true));
+$('rt-s-save').addEventListener('click', async () => {
+  const type = $('rt-s-trig').value;
+  let trigger = { type: 'none' };
+  if (type === 'daily') trigger = { type, at: $('rt-s-at').value, days: [...$('rt-s-days').querySelectorAll('input:checked')].map((c) => Number(c.value)) };
+  else if (type === 'every') trigger = { type, minutes: Number($('rt-s-min').value) };
+  else if (type === 'site') trigger = { type, host: $('rt-s-host').value };
+  const res = await api.routinesSetSave({ id: rtEditSet, name: $('rt-s-name').value, blockIds: rtPicked, trigger, startUrl: $('rt-s-url').value, enabled: $('rt-s-on').checked });
+  if (res && res.error) return toast(res.error);
+  $('rt-s-form').hidden = true;
+  rtResult(res);
+});
+$('rt-h-clear').addEventListener('click', async (e) => {
+  e.preventDefault();
+  if (!confirm('최근 지시를 모두 지울까요? 마디와 세트는 남아요.')) return;
+  rtResult(await api.routinesHistoryClear());
+});
+api.onRoutines((st) => renderRoutines(st));
+api.onRoutineStep((s) => toast(`루틴 '${s.set}' ${s.step}/${s.total}: ${s.block}`));
+api.onRoutineAnswer((a) => {
+  addMsg('note', `루틴 '${a.set}' · ${a.block}`);
+  const m = addMsg('ai', '');
+  if (a.ok) showAnswer(m, a.text);
+  else m.textContent = a.text;
+});
+api.routinesGet().then(renderRoutines).catch(() => {});
