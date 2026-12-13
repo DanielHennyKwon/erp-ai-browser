@@ -496,6 +496,21 @@ async function showAssetTax(taxId, typeId) {
     }
     body.appendChild(cl);
 
+    if (v.rates) {
+      sec(`${v.rates.title} (${v.rates.checkedOn} 현행 법령 대조)`);
+      const tb = el('table', 'asset-rates');
+      for (const r of v.rates.rows) {
+        const tr = el('tr');
+        tr.appendChild(el('th', '', r.name));
+        const td = el('td', '', r.value);
+        td.appendChild(el('div', 'basis', r.basis));
+        if (!r.checked) td.appendChild(el('span', 'lvl warn', '확인 필요'));
+        tr.appendChild(td);
+        tb.appendChild(tr);
+      }
+      body.appendChild(tb);
+    }
+
     if (v.pair) {
       const p = el('div', 'asset-pair');
       p.appendChild(el('div', '', v.pair.why));

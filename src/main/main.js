@@ -16,6 +16,7 @@ const { VaultService } = require('./vault');
 const { makeSafeStorageCipher } = require('./vault/store');
 const { VaultUi } = require('./vault-ui');
 const TG = require('./tax-guide');
+const RT = require('./tax-rates');
 const EG = require('./erp-guide');
 const AT = require('./asset-tax');
 const G = require('./guard');
@@ -454,6 +455,9 @@ function setupIpc() {
     } else if (mode === 'chat' && target && target.kind === 'erp' && fy) {
       question = `${userQ}\n(ERP에서 고른 회계연도: ${fy})`;
     }
+    // 세율·공제를 물으면 현행 법령으로 대조한 표를 함께 보낸다(0.6.5). AI가 옛 세율로 답하지 않게.
+    const rateTax = mode === 'chat' ? RT.taxFor(userQ) : null;
+    if (rateTax) question = `${question}\n아래 표는 현행 법령 원문으로 대조한 값입니다. 세율·공제는 이 표를 따르고 근거 조문을 함께 쓰세요. "확인 필요" 표시는 그렇게 밝혀 주세요.\n${RT.compact(rateTax, 1800)}`;
     return askAI(
       config,
       { mode, question: question.slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null },
