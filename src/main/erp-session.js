@@ -94,13 +94,25 @@ async function fetchIdentity(config, session, fetchImpl = fetch) {
     ]);
     const prof = profiles[0] || {};
     if (prof.is_operator) {
-      return { ok: true, userName: prof.name || '운영자', operator: true, company: null };
+      return { ok: true, userName: prof.name || '운영자', operator: true, role: 'operator', company: null };
     }
     const co = pickCompany(companies || [], session.company);
+    // 고른 회사에서의 역할(owner 대표 · manager 관리자 · staff 직원). 못 읽으면 null(보호 설정은 직원 기준으로).
+    let role = null;
+    if (co && uid) {
+      try {
+        const mem = await get(`memberships?select=role,company_id&user_id=eq.${encodeURIComponent(uid)}`);
+        const m = (mem || []).find((x) => x.company_id === co.id);
+        role = m && ['owner', 'manager', 'staff'].includes(m.role) ? m.role : null;
+      } catch {
+        role = null;
+      }
+    }
     return {
       ok: true,
       userName: prof.name || '',
       operator: false,
+      role,
       company: co ? { id: co.id, name: co.name, active: co.status === ACTIVE } : null,
       companyCount: (companies || []).length,
     };
