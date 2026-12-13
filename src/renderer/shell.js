@@ -14,7 +14,7 @@ function renderTabs() {
   box.textContent = '';
   for (const t of state.tabs) {
     const el = document.createElement('div');
-    el.className = `tab ${t.kind}` + (t.id === state.activeId ? ' active' : '') + (t.loading ? ' loading' : '') + (t.agent ? ' agent' : '');
+    el.className = `tab ${t.kind}` + (t.id === state.activeId ? ' active' : '') + (state.split && t.id === state.rightId ? ' right' : '') + (t.loading ? ' loading' : '') + (t.agent ? ' agent' : '');
     el.title = t.url || '';
     if (t.kind === 'erp') {
       const pin = document.createElement('span');
@@ -45,6 +45,20 @@ function renderTabs() {
       el.appendChild(close);
     }
     el.addEventListener('click', () => api.activateTab(t.id));
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      api.tabMenu(t.id, e.clientX, e.clientY);
+    });
+    // 일반 탭은 창 밖으로 끌어 놓으면 새 창으로 떼어 낸다(0.7.0)
+    if (t.kind === 'web') {
+      el.draggable = true;
+      el.title = `${t.url || ''}\n창 밖으로 끌어 놓으면 새 창으로 떼어 내요`;
+      el.addEventListener('dragstart', (e) => {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', t.url || '');
+      });
+      el.addEventListener('dragend', () => api.tabDragEnd(t.id));
+    }
     el.addEventListener('auxclick', (e) => {
       if (e.button === 1 && t.kind !== 'erp') api.closeTab(t.id);
     });
@@ -77,6 +91,8 @@ api.onTabs((s) => {
   if (prevActive !== s.activeId) addressEditing = false;
   renderTabs();
   renderToolbar();
+  $('split-btn').classList.toggle('on', !!s.split);
+  $('split-btn').textContent = s.split ? '◫ 2분할 끄기' : '◫ 2분할';
   const t = activeTab();
   if (t && t.url === 'about:blank' && prevActive !== s.activeId) focusAddress();
 });
@@ -110,6 +126,47 @@ $('logout').addEventListener('click', () => {
   if (confirm('이 브라우저에 저장된 ERP 로그인 정보를 지울까요? 일반 탭은 그대로 둡니다.')) api.erpLogout();
 });
 $('toggle-sidebar').addEventListener('click', () => api.toggleSidebar());
+
+// ---------- 화면 2분할(0.7.0) ----------
+$('split-btn').addEventListener('click', () => api.splitToggle());
+let splitInfo = null;
+api.onSplit((info) => {
+  splitInfo = info;
+  const h = $('split-handle');
+  if (!info) { h.hidden = true; return; }
+  h.hidden = false;
+  h.style.left = `${info.x}px`;
+  h.style.top = `${info.y}px`;
+  h.style.width = `${info.width}px`;
+  h.style.height = `${info.height}px`;
+});
+{
+  const h = $('split-handle');
+  let dragging = false;
+  let last = 0;
+  h.addEventListener('pointerdown', (e) => {
+    if (!splitInfo) return;
+    dragging = true;
+    h.setPointerCapture(e.pointerId);
+    h.classList.add('drag');
+  });
+  h.addEventListener('pointermove', (e) => {
+    if (!dragging || !splitInfo) return;
+    const now = Date.now();
+    if (now - last < 30) return;
+    last = now;
+    api.splitRatio((e.clientX - splitInfo.contentX) / Math.max(1, splitInfo.contentWidth));
+  });
+  const stop = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    h.classList.remove('drag');
+    if (splitInfo) api.splitRatio((e.clientX - splitInfo.contentX) / Math.max(1, splitInfo.contentWidth));
+  };
+  h.addEventListener('pointerup', stop);
+  h.addEventListener('pointercancel', stop);
+  h.addEventListener('dblclick', () => api.splitRatio(0.5));
+}
 api.onFocusAddress(focusAddress);
 api.onSidebar((open) => document.body.classList.toggle('no-sidebar', !open));
 
@@ -149,10 +206,88 @@ api.onInit((info) => {
   aiConnected = !!info.aiConnected;
   document.body.classList.toggle('no-sidebar', !info.sidebarOpen);
   $('ai-status').textContent = aiConnected ? '회사 AI 계정 · ERP 서버 경유' : 'AI 서버 연결 전';
+  api.chatgptState().then(renderChatGpt).catch(() => {});
   if (!aiConnected) {
     addMsg('note', 'AI 서버 함수가 아직 연결되지 않았습니다. 버튼을 누르면 어떤 글을 보낼지까지만 확인합니다.');
   }
 });
+
+// ---------- 내 ChatGPT 구독(0.7.0) ----------
+let cg = null;
+let cgShowPanel = false;
+async function fillModels(cur) {
+  const sel = $('cg-model');
+  const list = await api.chatgptModels().catch(() => []);
+  sel.textContent = '';
+  const auto = document.createElement('option');
+  auto.value = '';
+  auto.textContent = '자동(목록 첫 모델)';
+  sel.appendChild(auto);
+  for (const m of list) {
+    const o = document.createElement('option');
+    o.value = m.slug;
+    o.textContent = m.name && m.name !== m.slug ? `${m.name} (${m.slug})` : m.slug;
+    sel.appendChild(o);
+  }
+  sel.value = list.some((m) => m.slug === cur) ? cur : '';
+}
+function renderChatGpt(st) {
+  if (!st) return;
+  const prev = cg;
+  cg = st;
+  const sel = $('ai-source-sel');
+  const using = st.connected && st.use && st.erp;
+  sel.value = using || (cgShowPanel && !st.connected) ? 'chatgpt' : 'erp';
+  sel.disabled = !st.erp || !st.available;
+  sel.title = !st.erp ? 'ERP에 로그인하면 고를 수 있어요' : !st.available ? '이 PC에서 안전하게 저장할 수 없어 쓸 수 없어요' : '';
+  $('cg-inuse').hidden = !using;
+  $('cg-panel').hidden = !(st.erp && (using || cgShowPanel));
+  $('cg-off').hidden = st.connected;
+  $('cg-on').hidden = !st.connected;
+  $('cg-connect').disabled = st.connecting;
+  $('cg-connect').textContent = st.connecting ? 'OpenAI 창에서 로그인해 주세요…' : 'Continue with ChatGPT';
+  $('cg-cancel').hidden = !st.connecting;
+  $('cg-who').textContent = st.connected ? `ChatGPT 연결됨${st.email ? `: ${st.email}` : ''}` : '';
+  if (st.needsLogin && !st.connecting) $('cg-msg').textContent = 'ChatGPT 연결이 끝났어요. 다시 연결해 주세요.';
+  if (aiConnected || using) $('ai-status').textContent = using ? '내 ChatGPT 구독 · 이 PC에서 OpenAI로 바로' : '회사 AI 계정 · ERP 서버 경유';
+  if (st.connected && (!prev || !prev.connected || prev.email !== st.email)) fillModels(st.model);
+  if (using && !st.welcomed && !document.querySelector('.msg.cg-welcome')) {
+    const el = addMsg('note cg-welcome', '이제 AI 옆 창의 질문은 ChatGPT 구독 사용량에서 나가요. ERP AI 사용량에는 잡히지 않아요. 이 앱이 쓸 수 있는 양은 ChatGPT 설정 > 사용량에서 정할 수 있어요.');
+    const ok = document.createElement('button');
+    ok.textContent = '알겠어요';
+    ok.style.marginLeft = '6px';
+    ok.addEventListener('click', () => { api.chatgptWelcomed(); el.remove(); });
+    el.appendChild(ok);
+  }
+}
+api.onChatGpt(renderChatGpt);
+$('ai-source-sel').addEventListener('change', async (e) => {
+  $('cg-msg').textContent = '';
+  if (e.target.value === 'chatgpt') {
+    cgShowPanel = true;
+    if (cg && cg.connected) await api.chatgptUse(true);
+    else renderChatGpt(cg);
+  } else {
+    cgShowPanel = false;
+    if (cg && cg.connected) await api.chatgptUse(false);
+    else renderChatGpt(cg);
+  }
+});
+$('cg-connect').addEventListener('click', async () => {
+  $('cg-msg').textContent = '';
+  const r = await api.chatgptConnect();
+  if (!r.ok && !r.canceled) $('cg-msg').textContent = r.message || '연결하지 못했어요.';
+  else if (r.ok) $('cg-msg').textContent = '';
+});
+$('cg-cancel').addEventListener('click', () => api.chatgptCancel());
+$('cg-disconnect').addEventListener('click', async () => {
+  if (!confirm('이 PC의 ChatGPT 연결을 끊을까요? 다시 쓰려면 Continue with ChatGPT로 다시 연결하면 돼요.')) return;
+  cgShowPanel = false;
+  await api.chatgptDisconnect();
+});
+$('cg-model').addEventListener('change', (e) => api.chatgptModel(e.target.value));
+$('cg-usage').addEventListener('click', () => api.chatgptUsage());
+$('cg-usage2').addEventListener('click', () => api.chatgptUsage());
 
 // ---------- AI 옆 창 ----------
 function addMsg(kind, text) {
@@ -312,6 +447,14 @@ async function ask(req, label) {
     } else {
       pending.className = 'msg note';
       pending.textContent = res.message || '실패했습니다.';
+      if (res.usageUrl) {
+        const b = document.createElement('button');
+        b.className = 'primary';
+        b.textContent = 'Manage usage';
+        b.style.marginLeft = '6px';
+        b.addEventListener('click', () => api.chatgptUsage());
+        pending.appendChild(b);
+      }
     }
   } catch (err) {
     pending.className = 'msg note';

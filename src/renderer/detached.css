@@ -1,0 +1,11 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font: 13px "Malgun Gothic", "Segoe UI", sans-serif; background: #f6f7fb; color: #1f2430; overflow: hidden; }
+#bar { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 8px; border-bottom: 1px solid #e3e6ee; background: #fff; }
+button { height: 30px; min-width: 30px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #1f2430; font: inherit; cursor: pointer; }
+button:hover:not(:disabled) { background: #eef0f6; }
+button:disabled { color: #b4b9c6; cursor: default; }
+button.ghost { border-color: #d9dce6; padding: 0 10px; white-space: nowrap; }
+#form { flex: 1; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid #d9dce6; border-radius: 16px; background: #f6f7fb; }
+#form:focus-within { border-color: #6b5bff; background: #fff; }
+#address { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; color: inherit; }
+.zone { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #e7f0ff; color: #2a5bd7; }

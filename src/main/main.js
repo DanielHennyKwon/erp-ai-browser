@@ -4,7 +4,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
-const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage, powerMonitor } = require('electron');
+const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage, powerMonitor, screen } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
 const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, uniqueName } = require('./policy');
 const { readPageText, askAI, askQuota } = require('./ai');
@@ -23,6 +23,9 @@ const G = require('./guard');
 const { GuardService } = require('./guard-service');
 const ST = require('./start-tabs');
 const { windowsHello } = require('./vault/reauth');
+const { ChatGptLink } = require('./chatgpt');
+const { buildPrompt } = require('./ai-prompt');
+const DW = require('./detached');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
@@ -39,6 +42,8 @@ let agent = null; // 지금 돌고 있는 맡기기(한 번에 하나)
 let vault = null; // 북마크·비밀번호 보관함(ERP 사용자별, 이 PC에만 암호화)
 let vaultUi = null;
 let guard = null; // 로그인 상태 보호(자리 비움·다시 로그인)
+let chatgpt = null; // 내 ChatGPT 구독 연결(0.7.0, ERP 사용자별, 이 PC에만)
+const CHATGPT_PARTITION = 'persist:chatgpt-login';
 
 // 화면 배치 기억(이 PC): 시작할 때 구글·네이버 탭을 열지
 function uiFile() {
@@ -76,7 +81,7 @@ function loadConfig() {
 // ---------- 세션(파티션) 설정 ----------
 function setupSessions() {
   const allowed = new Set(['clipboard-sanitized-write', 'fullscreen']);
-  for (const name of [ERP_PARTITION, WEB_PARTITION]) {
+  for (const name of [ERP_PARTITION, WEB_PARTITION, CHATGPT_PARTITION]) {
     const ses = session.fromPartition(name);
     ses.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
     ses.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
@@ -129,6 +134,8 @@ function createWindow() {
     webPreload: path.join(__dirname, '..', 'preload', 'tab-preload.js'),
     onClosed: (id) => vaultUi && vaultUi.onTabClosed(id),
   });
+  tabs.onLayout = (info) => sendToShell('split', info);
+  { const r = Number(readUi().splitRatio); if (Number.isFinite(r)) tabs.splitRatio = Math.min(0.8, Math.max(0.2, r)); }
   vaultUi = new VaultUi({
     getWindow: () => win,
     tabs,
@@ -148,10 +155,12 @@ function createWindow() {
   win.on('focus', () => erpWatcher && erpWatcher.check());
   win.on('closed', () => {
     win = null;
+    DW.closeAllDetached();
   });
 
   shellView.webContents.once('did-finish-load', async () => {
     sendToShell('init', { sidebarOpen, aiConnected: !!config.aiEndpoint, erpUrl: config.erpUrl });
+    sendChatGpt();
     // 앞 사람이 남긴 ERP 로그인을 지우고 시작(보호 설정 '브라우저를 켤 때 ERP 로그인 지우기', 기본 켬)
     const fresh = startFreshOn();
     if (fresh) {
@@ -167,6 +176,7 @@ function createWindow() {
     startGuard();
     if (startTabsOn()) openStartTabs({ activate: false }); // ERP 화면은 그대로 두고 옆에 탭으로
     if (fresh) sendToShell('toast', '앞 사람이 남긴 ERP 로그인을 지웠어요. ERP에 로그인해 주세요.');
+    if (readUi().split) toggleSplit(true, true); // 지난번에 2분할로 쓰던 PC면 그대로
     layout();
   });
   layout();
@@ -177,7 +187,7 @@ let quotaKey = '';
 async function refreshQuota(force) {
   const uid = erpWatcher ? erpWatcher.confirmedUserId() : null;
   const cid = erpWatcher ? erpWatcher.companyId() : null;
-  if (!uid) { quotaKey = ''; sendToShell('ai-quota', null); return; }
+  if (!uid || usingChatGpt()) { quotaKey = ''; sendToShell('ai-quota', null); return; }
   const key = `${uid}:${cid || ''}`;
   if (!force && key === quotaKey) return;
   quotaKey = key;
@@ -194,6 +204,7 @@ function startErpWatcher(erpTab) {
     onChange: (info) => {
       sendToShell('erp-session', { state: info.state, label: info.label, confirmed: !!(erpWatcher && erpWatcher.confirmedUserId()) });
       if (info.note) sendToShell('toast', info.note);
+      if (chatgpt) { const before = chatgpt.uid; chatgpt.setUser(erpWatcher ? erpWatcher.confirmedUserId() : null); if (before !== chatgpt.uid) sendChatGpt(); }
       refreshQuota(); // 회사별 ERP AI 남은 사용량(0.6.6). 로그인·회사가 바뀌면 다시 묻는다.
       // 서버가 로그인을 확인해 준 사람의 보관함만 연다. 로그아웃·다른 사람이면 닫는다.
       if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
@@ -278,6 +289,101 @@ function startTabsMenu(pos) {
   Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(Number(pos?.x) || 0), y: Math.round(Number(pos?.y) || 0) });
 }
 
+// ---------- 화면 2분할(0.7.0): 왼쪽 ERP, 오른쪽 일반 탭 ----------
+function toggleSplit(force, quiet = false) {
+  if (!tabs || tabs.lockMode !== 'none') return;
+  const on = typeof force === 'boolean' ? force : !tabs.split;
+  const ok = tabs.setSplit(on);
+  if (on && !ok) {
+    // 오른쪽에 둘 일반 탭이 없으면 구글(시작 탭 첫째) 또는 빈 탭을 연다
+    const first = ST.startTabsFrom(config)[0];
+    tabs.createWebTab(first ? first.url : 'about:blank');
+  }
+  writeUi({ split: tabs.split });
+  if (on && !quiet) sendToShell('toast', '화면을 둘로 나눴어요. 왼쪽은 ERP, 오른쪽은 일반 탭이에요. 가운데 줄을 끌어 너비를 바꿀 수 있어요.');
+}
+
+// ---------- 탭 떼어 내기(0.7.0) ----------
+function detachTab(id, point) {
+  const t = tabs && tabs.tabs.get(Number(id));
+  if (!t || t.kind !== 'web' || tabs.lockMode !== 'none') return;
+  if (tabs.agentTabId === t.id) { sendToShell('toast', 'AI가 일하는 탭은 떼어 낼 수 없어요. 맡기기를 멈춘 뒤 해 주세요.'); return; }
+  const tab = tabs.detach(t.id);
+  if (!tab) return;
+  if (vaultUi) vaultUi.onTabClosed(tab.id);
+  new DW.DetachedWindow(tab, point, {
+    config,
+    openInMain: (url) => {
+      if (!tabs) return;
+      tabs.open(url, { fromKind: 'erp' });
+      if (win) win.focus();
+    },
+    returnToMain: (back) => tabs && tabs.adopt(back),
+  });
+}
+
+// 탭을 끌어 놓은 곳이 창 밖이면 떼어 낸다
+function tabDragEnd(id) {
+  if (!win) return;
+  const p = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  const inside = p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
+  if (!inside) detachTab(id, p);
+}
+
+function tabMenu(id, pos) {
+  const t = tabs && tabs.tabs.get(Number(id));
+  if (!t || !win) return;
+  const items = [];
+  if (t.kind === 'web') {
+    items.push({ label: '새 창으로 떼어 내기 (다른 모니터에 두기)', click: () => detachTab(t.id, null) });
+    items.push({ label: tabs.split ? '오른쪽 화면에 보기' : '2분할로 ERP 옆에 보기', click: () => { tabs.activate(t.id); if (!tabs.split) toggleSplit(true); } });
+    items.push({ type: 'separator' });
+    items.push({ label: '탭 닫기', click: () => tabs.close(t.id) });
+  } else {
+    items.push({ label: tabs.split ? '2분할 끄기' : '화면 2분할 (ERP + 웹)', click: () => toggleSplit() });
+  }
+  Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(Number(pos?.x) || 0), y: Math.round(Number(pos?.y) || 0) });
+}
+
+// ---------- 내 ChatGPT 구독(0.7.0) ----------
+function usingChatGpt() {
+  const st = chatgpt ? chatgpt.state() : null;
+  return !!(st && st.connected && st.use && erpConfirmed());
+}
+function sendChatGpt() {
+  if (!chatgpt) return;
+  sendToShell('chatgpt', { ...chatgpt.state(), erp: erpConfirmed() });
+}
+function openChatGptWindow(url) {
+  const w = new BrowserWindow({
+    width: 520,
+    height: 720,
+    parent: win || undefined,
+    title: 'ChatGPT 연결 - OpenAI',
+    autoHideMenuBar: true,
+    webPreferences: { partition: CHATGPT_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  w.webContents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { parent: w, autoHideMenuBar: true, webPreferences: { partition: CHATGPT_PARTITION, sandbox: true, contextIsolation: true } } }));
+  w.loadURL(url).catch(() => {});
+  return { close: () => !w.isDestroyed() && w.close(), onClosed: (fn) => w.on('closed', fn) };
+}
+
+// AI 묻기: 내 ChatGPT 구독을 쓰면 이 PC에서 OpenAI로 바로, 아니면 ERP 서버 함수로
+async function askVia(request) {
+  const erp = tabs.erp();
+  if (usingChatGpt()) {
+    const pr = buildPrompt(request);
+    if (!pr.ok) return { ok: false, message: pr.message };
+    const out = await chatgpt.ask({ instructions: pr.instructions, input: pr.input });
+    if (out && out.code === 'chatgpt_login') sendChatGpt();
+    return { ...out, via: 'chatgpt' };
+  }
+  const out = await askAI(config, request, erp ? erp.view.webContents : null, erpWatcher ? erpWatcher.companyId() : null);
+  if (out && out.quota) sendToShell('ai-quota', out.quota); // 답할 때마다 남은 사용량 고침
+  return out;
+}
+
 function toggleSidebar() {
   sidebarOpen = !sidebarOpen;
   sendToShell('sidebar', sidebarOpen);
@@ -303,8 +409,10 @@ async function clearErpLogin() {
 
 // 일반 탭을 모두 닫고 일반 탭 로그인(쿠키·저장소)을 지운다. 구글·네이버 탭은 켜 두었으면 첫 화면으로 다시 연다.
 async function clearWebLogins() {
+  DW.closeAllDetached();
   tabs.closeAllWeb();
   await session.fromPartition(WEB_PARTITION).clearStorageData();
+  await session.fromPartition(CHATGPT_PARTITION).clearStorageData().catch(() => {}); // OpenAI 로그인 창의 로그인(토큰은 ERP 사용자별 파일이라 그대로)
   if (startTabsOn() && tabs.lockMode === 'none') openStartTabs({ activate: false });
 }
 
@@ -317,6 +425,7 @@ function startGuard() {
     currentUserId: () => (erpWatcher ? erpWatcher.confirmedUserId() : null),
     setLockMode: (mode) => {
       tabs.setLockMode(mode);
+      DW.setDetachedHidden(mode !== 'none'); // 떼어 낸 창도 잠금 중에는 숨김
       if (vaultUi && mode !== 'none') vaultUi.onTabs(); // 알림 줄 정리
       layout();
     },
@@ -405,6 +514,36 @@ function setupIpc() {
   on('start-tabs:open', () => openStartTabs({ activate: true }));
   on('start-tabs:menu', (pos) => startTabsMenu(pos));
 
+  // 화면 2분할·탭 떼어 내기(0.7.0)
+  on('split:toggle', () => toggleSplit());
+  on('split:ratio', (r) => {
+    tabs.setSplitRatio(r);
+    writeUi({ splitRatio: tabs.splitRatio });
+  });
+  on('tab:dragend', (id) => tabDragEnd(id));
+  on('tab:menu', (req) => tabMenu(req && req.id, req));
+
+  // 내 ChatGPT 구독(0.7.0)
+  handle('chatgpt:state', () => ({ ...chatgpt.state(), erp: erpConfirmed() }));
+  handle('chatgpt:connect', async () => {
+    if (!erpConfirmed()) return { ok: false, message: 'ERP에 로그인한 뒤 연결할 수 있어요.' };
+    sendChatGpt();
+    const p = chatgpt.connect();
+    setTimeout(sendChatGpt, 300);
+    const res = await p;
+    if (res.ok) chatgpt.setUse(true);
+    sendChatGpt();
+    refreshQuota(true);
+    return res;
+  });
+  handle('chatgpt:cancel', () => { chatgpt.cancel(); sendChatGpt(); return { ok: true }; });
+  handle('chatgpt:disconnect', () => { const r = chatgpt.disconnect(); sendChatGpt(); refreshQuota(true); return r; });
+  handle('chatgpt:models', () => chatgpt.models());
+  handle('chatgpt:model', (m) => { chatgpt.setModel(String(m || '')); sendChatGpt(); return { ok: true }; });
+  handle('chatgpt:use', (v) => { chatgpt.setUse(!!v); sendChatGpt(); refreshQuota(true); return { ok: true }; });
+  handle('chatgpt:welcomed', () => { chatgpt.setWelcomed(); return { ok: true }; });
+  on('chatgpt:usage', () => shell.openExternal('https://chatgpt.com/settings/usage'));
+
   // 로그인 상태 보호(자리 비움·다시 로그인)
   handle('guard:get', () => guard.view());
   handle('guard:save', (req) => guard.save(String(req?.role || ''), req?.policy || {}));
@@ -432,6 +571,8 @@ function setupIpc() {
     let target = null;
     if (want === 'explain_erp' || want === 'reconcile') target = erp;
     else if (want === 'summarize' || want === 'compare' || want === 'tax_step' || req?.includePage) target = tabs.active();
+    // 2분할에서 ERP 쪽을 보고 있어도 비교는 오른쪽 일반 탭과 한다
+    if (want === 'compare' && tabs.split && target && target.kind === 'erp' && tabs.rightId) target = tabs.tabs.get(tabs.rightId) || target;
 
     let page = null;
     let erpPage = null;
@@ -473,14 +614,7 @@ function setupIpc() {
     // 세율·공제를 물으면 현행 법령으로 대조한 표를 함께 보낸다(0.6.5). AI가 옛 세율로 답하지 않게.
     const rateTax = mode === 'chat' ? RT.taxFor(userQ) : null;
     if (rateTax) question = `${question}\n아래 표는 현행 법령 원문으로 대조한 값입니다. 세율·공제는 이 표를 따르고 근거 조문을 함께 쓰세요. "확인 필요" 표시는 그렇게 밝혀 주세요.\n${RT.compact(rateTax, 1800)}`;
-    const out = await askAI(
-      config,
-      { mode, question: question.slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null },
-      erp ? erp.view.webContents : null,
-      erpWatcher ? erpWatcher.companyId() : null,
-    );
-    if (out && out.quota) sendToShell('ai-quota', out.quota); // 답할 때마다 남은 사용량 고침
-    return out;
+    return askVia({ mode, question: question.slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null });
   });
 
   // 신고 안내(홈택스·위택스): 세목 목록, 지금 탭이 홈택스·위택스인지, 목표 글에 맞는 세목
@@ -591,13 +725,7 @@ function agentDeps() {
     textRoot: (kind) => (kind === 'erp' ? ERP_MAIN : ''),
     maxTabId: () => tabs.nextId - 1,
     openedBy: (id, since) => wrap(tabs.openedBy(id, since)),
-    ask: ({ question, page, tabKind }) => {
-      const erp = tabs.erp();
-      return askAI(config, { mode: 'chat', question, page, tabKind }, erp ? erp.view.webContents : null, erpWatcher ? erpWatcher.companyId() : null).then((out) => {
-        if (out && out.quota) sendToShell('ai-quota', out.quota);
-        return out;
-      });
-    },
+    ask: ({ question, page, tabKind }) => askVia({ mode: 'chat', question, page, tabKind }),
     emit: (st) => {
       sendToShell('agent', st);
       tabs.agentTabId = ['running', 'waiting', 'asking'].includes(st.status) ? st.tabId : null;
@@ -658,6 +786,8 @@ function setupMenu() {
         { label: '뒤로', accelerator: 'Alt+Left', click: ok(() => tabs.active()?.view.webContents.navigationHistory.goBack()) },
         { label: '앞으로', accelerator: 'Alt+Right', click: ok(() => tabs.active()?.view.webContents.navigationHistory.goForward()) },
         { label: 'AI 옆 창', accelerator: 'CmdOrCtrl+Shift+A', click: toggleSidebar },
+        { label: '화면 2분할 (ERP + 웹)', accelerator: 'CmdOrCtrl+Shift+D', click: ok(() => toggleSplit()) },
+        { label: '지금 탭을 새 창으로', accelerator: 'CmdOrCtrl+Shift+N', click: ok(() => { const t = tabs.active(); if (t && t.kind === 'web') detachTab(t.id, null); }) },
         { label: '지금 잠그기', accelerator: 'CmdOrCtrl+Shift+L', click: () => guard && guard.lock('직접 잠가서') },
         { type: 'separator' },
         { label: '개발자 도구(탭)', accelerator: 'F12', click: ok(() => tabs.active()?.view.webContents.toggleDevTools()) },
@@ -691,6 +821,11 @@ if (!app.requestSingleInstanceLock()) {
       // 개발 중 리눅스 시험용으로만 약한 암호화를 허용(설치본·Windows에서는 쓰지 않음)
       cipher: makeSafeStorageCipher(safeStorage, { allowWeak: !app.isPackaged && process.env.ERPAI_ALLOW_WEAK_CRYPTO === '1' }),
       getSession: () => (erpWatcher ? erpWatcher.session : null),
+    });
+    chatgpt = new ChatGptLink({
+      dir: app.getPath('userData'),
+      cipher: makeSafeStorageCipher(safeStorage, { allowWeak: !app.isPackaged && process.env.ERPAI_ALLOW_WEAK_CRYPTO === '1' }),
+      openWindow: openChatGptWindow,
     });
     setupSessions();
     setupIpc();
