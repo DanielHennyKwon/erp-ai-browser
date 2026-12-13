@@ -86,6 +86,42 @@ class AgentRun {
     return tab.wc.executeJavaScript(code, true);
   }
 
+  // 탭과 그 안의 프레임(iframe)을 모두 읽는다. 번호는 프레임을 이어서 매기고, 어느 번호가 어느 프레임인지 기억한다.
+  async _snapshot(tab) {
+    const main = tab.wc.mainFrame;
+    this.frames = [];
+    if (!main || !main.framesInSubtree) {
+      const one = await this._js(tab, A.snapshotScript(this.d.textRoot(tab.kind)));
+      return one;
+    }
+    const list = [main, ...main.framesInSubtree.filter((f) => f !== main)].slice(0, 12);
+    const parts = [];
+    let next = 0;
+    for (const f of list) {
+      const room = A.MAX_ELEMENTS_TOTAL - next;
+      if (room <= 0) break;
+      try {
+        if (f !== main && (!f.url || f.url === 'about:blank')) continue;
+        const part = await f.executeJavaScript(A.snapshotScript(f === main ? this.d.textRoot(tab.kind) : '', next, Math.min(room, A.MAX_ELEMENTS), f === main ? '' : 'frame'), true);
+        if (!part) continue;
+        this.frames.push({ frame: f, from: next + 1, to: part.last });
+        next = part.last;
+        parts.push(part);
+      } catch {
+        /* 읽을 수 없는 프레임은 건너뛴다 */
+      }
+    }
+    if (!parts.length) throw new Error('읽을 수 있는 화면이 없어요');
+    return A.mergeSnapshots(parts);
+  }
+
+  // 번호가 속한 프레임에서 스크립트를 돌린다.
+  async _jsAt(tab, id, code) {
+    const hit = (this.frames || []).find((r) => id >= r.from && id <= r.to);
+    if (hit && hit.frame && !hit.frame.detached) return hit.frame.executeJavaScript(code, true);
+    return this._js(tab, code);
+  }
+
   async _settle(tab) {
     // 클릭 뒤 페이지가 바뀌면 다 뜰 때까지(최대 10초), 아니면 잠깐 쉰다.
     await sleep(500);
@@ -119,7 +155,7 @@ class AgentRun {
         const step = this._step({ status: 'thinking', label: '화면 읽는 중' });
         let snap;
         try {
-          snap = await this._js(tab, A.snapshotScript(this.d.textRoot(tab.kind)));
+          snap = await this._snapshot(tab);
         } catch (err) {
           throw new Error(`탭을 읽지 못했어요: ${err.message || err}`);
         }
@@ -144,7 +180,7 @@ class AgentRun {
         let el = null;
         if (action.id) {
           try {
-            el = await this._js(tab, A.inspectScript(action.id));
+            el = await this._jsAt(tab, action.id, A.inspectScript(action.id));
           } catch {
             el = null;
           }
@@ -200,7 +236,7 @@ class AgentRun {
         if (A.needsApproval(risk, action, this.autoSafe)) {
           if (action.id) {
             try {
-              await this._js(tab, A.highlightScript(action.id, risk === 'risky' ? '확인 필요: 되돌리기 어려울 수 있어요' : 'AI가 누르려는 곳', risk === 'risky'));
+              await this._jsAt(tab, action.id, A.highlightScript(action.id, risk === 'risky' ? '확인 필요: 되돌리기 어려울 수 있어요' : 'AI가 누르려는 곳', risk === 'risky'));
             } catch {
               /* 표시 실패는 무시 */
             }
@@ -210,7 +246,7 @@ class AgentRun {
           this._emit();
           const r = await this._wait('approve');
           try {
-            await this._js(tab, A.CLEAR_HIGHLIGHT);
+            await this._jsAt(tab, action.id, A.CLEAR_HIGHLIGHT);
           } catch {
             /* 무시 */
           }
@@ -294,7 +330,7 @@ class AgentRun {
         await this._settle(tab);
         return { ok: true };
       }
-      const res = await this._js(tab, A.actScript(action));
+      const res = await this._jsAt(tab, action.id, A.actScript(action));
       if (!res || !res.ok) return { ok: false, error: (res && res.error) || '실행하지 못했어요' };
       await this._settle(tab);
       return { ok: true };
