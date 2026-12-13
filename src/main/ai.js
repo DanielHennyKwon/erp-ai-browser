@@ -4,17 +4,32 @@
 // AI 키는 이 PC에 두지 않는다. config.aiEndpoint가 비어 있으면 "연결 전" 상태로 답한다.
 
 const { readErpSession } = require('./erp-session');
+const { GRID_READ } = require('./agent');
+const { maskRrn } = require('./erp-guide');
+
+const CLIENT = 'erp-ai-browser/0.6.0';
 
 // 탭의 글을 읽는다. 사용자가 사이드패널에서 버튼을 누를 때만 불린다.
 // rootSelector가 있으면 그 부분만 읽는다(ERP는 메뉴를 빼고 본문 '#root .main'만).
+// 캔버스로 그린 표(세무 프로그램)는 읽을 수 있으면 줄을 붙이고, 못 읽으면 "표 글 없음"이라고 적는다.
+// 주민등록번호는 뒤 7자리를 가린 뒤 돌려준다(AI로 보내는 글).
 async function readPageText(webContents, maxChars, rootSelector) {
+  const max = Number(maxChars) || 20000;
   const script = `(() => {
     const body = (${JSON.stringify(rootSelector || '')} && document.querySelector(${JSON.stringify(rootSelector || '')})) || document.body;
     const text = body ? body.innerText.replace(/\\n{3,}/g, '\\n\\n').trim() : '';
-    return { title: document.title, url: location.href, text: text.slice(0, ${Number(maxChars) || 20000}), total: text.length };
+    let canvases = 0;
+    for (const c of document.querySelectorAll('canvas')) { const r = c.getBoundingClientRect(); if (r.width > 300 && r.height > 120) canvases++; }
+    const grid = ${GRID_READ};
+    return { title: document.title, url: location.href, text, total: text.length, canvases, grid };
   })()`;
   try {
-    return await webContents.executeJavaScript(script, true);
+    const r = await webContents.executeJavaScript(script, true);
+    let extra = '';
+    if (r.grid) extra = `\n\n[캔버스 표에서 읽은 줄(탭으로 구분)]\n${String(r.grid).slice(0, 8000)}`;
+    else if (r.canvases) extra = `\n\n[표 글 없음: 캔버스 표 ${r.canvases}개는 화면 글로 읽을 수 없어요. 그 숫자는 추측하지 마세요]`;
+    const text = maskRrn(String(r.text || '').slice(0, Math.max(0, max - extra.length)) + extra);
+    return { title: r.title, url: r.url, text, total: r.total, canvases: r.canvases || 0 };
   } catch (err) {
     return { title: webContents.getTitle(), url: webContents.getURL(), text: '', total: 0, error: String(err && err.message || err) };
   }
@@ -60,7 +75,7 @@ async function askAI(config, request, erpWebContents, companyId) {
         page: { url: page.url || '', title: page.title || '', text: page.text || '' },
         ...(erpPage ? { erp_page: { url: erpPage.url || '', title: erpPage.title || '', text: erpPage.text || '' } } : {}),
         company_id: companyId || session.company || null,
-        client: 'erp-ai-browser/0.4.1',
+        client: CLIENT,
       }),
       signal: controller.signal,
     });
@@ -85,4 +100,4 @@ function errorMessage(status, data) {
   return `서버 오류 (${status})`;
 }
 
-module.exports = { readPageText, askAI, errorMessage };
+module.exports = { readPageText, askAI, errorMessage, CLIENT };

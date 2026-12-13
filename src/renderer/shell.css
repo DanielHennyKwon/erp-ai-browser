@@ -170,3 +170,11 @@ button.star.on { color: #e5a200; }
 #infobar .ib-text b { font-weight: 700; }
 #infobar button { padding: 3px 11px; font-size: 12px; }
 body.has-bar { --bar-h: 40px; }
+
+/* ---------- 신고 안내(0.6.0) ---------- */
+.msg.guide { white-space: normal; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+.msg.guide .guide-title { font-weight: 700; margin-bottom: 6px; }
+.msg.guide .guide-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.msg.guide select { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; background: #fff; min-width: 140px; }
+.msg.guide .why { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.msg.guide .guide-body:not(:empty) { margin-top: 8px; border-top: 1px solid var(--line-soft); padding-top: 8px; }

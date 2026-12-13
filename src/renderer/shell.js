@@ -307,7 +307,7 @@ async function ask(req, label) {
 }
 
 function setBusy(b) {
-  for (const id of ['summarize', 'explain', 'compare', 'send']) $(id).disabled = b;
+  for (const id of ['summarize', 'explain', 'compare', 'reconcile', 'send']) $(id).disabled = b;
 }
 
 $('summarize').addEventListener('click', () => ask({ mode: 'summarize' }, '이 페이지 요약'));
@@ -317,6 +317,62 @@ $('compare').addEventListener('click', () => {
   $('question').value = '';
   ask({ mode: 'compare', question: q }, q ? `웹 ↔ ERP 비교: ${q}` : '웹 ↔ ERP 비교');
 });
+$('reconcile').addEventListener('click', () => {
+  const q = $('question').value.trim();
+  $('question').value = '';
+  ask({ mode: 'reconcile', question: q }, q ? `연결 점검: ${q}` : '연결 점검 (ERP 화면)');
+});
+
+// ---------- 신고 안내(홈택스·위택스) ----------
+// 안내 글은 이 PC 안의 정리본을 보여 줄 뿐 AI로 보내지 않는다. [이 화면 몇 단계?]를 누를 때만 지금 탭 글과 함께 AI에게 묻는다.
+async function showTaxGuide() {
+  const info = await api.guideList();
+  const box = el('div', 'msg guide md');
+  box.appendChild(el('div', 'guide-title', '신고 안내 · 세목을 고르세요'));
+  const row = el('div', 'guide-row');
+  const sel = document.createElement('select');
+  for (const t of info.taxes) {
+    const o = document.createElement('option');
+    o.value = t.id;
+    o.textContent = t.name;
+    sel.appendChild(o);
+  }
+  if (info.suggest) sel.value = info.suggest;
+  const show = el('button', 'primary', '안내 보기');
+  row.append(sel, show);
+  box.appendChild(row);
+  const row2 = el('div', 'guide-row');
+  const step = el('button', '', '✦ 이 화면 몇 단계? (AI)');
+  step.title = '지금 탭의 홈택스·위택스 화면 글과 고른 세목 안내를 AI에게 보내 지금 단계와 다음에 누를 곳을 묻습니다';
+  step.disabled = !info.site;
+  const openH = el('button', 'ghost', '홈택스 열기');
+  const openW = el('button', 'ghost', '위택스 열기');
+  row2.append(step, openH, openW);
+  box.appendChild(row2);
+  box.appendChild(el('div', 'why', info.site ? `지금 탭: ${info.site === 'wetax' ? '위택스' : '홈택스'}` : '홈택스·위택스 탭을 보면서 누르면 AI가 지금 화면이 몇 단계인지 알려 줘요.'));
+  const out = el('div', 'guide-body');
+  box.appendChild(out);
+  $('log').appendChild(box);
+  $('log').scrollTop = $('log').scrollHeight;
+
+  show.addEventListener('click', async () => {
+    const g = await api.guideGet(sel.value);
+    out.textContent = '';
+    if (!g.ok) { out.textContent = g.message || '안내를 찾지 못했어요.'; return; }
+    renderMarkdown(out, g.markdown);
+    $('log').scrollTop = $('log').scrollHeight;
+  });
+  step.addEventListener('click', () => {
+    const q = $('question').value.trim();
+    $('question').value = '';
+    const name = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].textContent : '';
+    ask({ mode: 'tax_step', taxId: sel.value, question: q }, `${name} · 이 화면 몇 단계?` + (q ? ` ${q}` : ''));
+  });
+  openH.addEventListener('click', () => api.guideOpen('hometax'));
+  openW.addEventListener('click', () => api.guideOpen('wetax'));
+}
+$('tax-guide').addEventListener('click', () => showTaxGuide().catch((err) => addMsg('note', `오류: ${err.message || err}`)));
+
 $('excel').addEventListener('click', async () => {
   $('excel').disabled = true;
   try {
@@ -362,6 +418,7 @@ $('seg-agent').addEventListener('click', () => showPane('agent'));
 // ---------- 맡기기 ----------
 const STATUS_TEXT = { running: 'AI가 일하는 중', waiting: '확인을 기다려요', asking: '여쭤볼 것이 있어요', done: '끝', stopped: '멈춤', failed: '못 끝냄' };
 const RISK_TEXT = { risky: '되돌리기 어려움', erp: 'ERP', input: '입력' };
+const NOTE_BADGE = { overwrite: '덮어쓰기', closed: '마감 화면', confirm: '확인 창', tax: '직접 하실 단계', secret: '비밀 칸' };
 let agentState = null;
 
 function agentActive(st) {
@@ -399,7 +456,8 @@ function renderAgent(st) {
     const dot = el('span', 'dot', s.status === 'ok' || s.status === 'done' ? '✓' : s.status === 'failed' || s.status === 'blocked' ? '!' : s.status === 'skipped' ? '–' : '');
     li.appendChild(dot);
     const lbl = el('div', 'lbl', s.label || s.action || '');
-    if (s.risk && RISK_TEXT[s.risk]) lbl.appendChild(el('span', `risk ${s.risk}`, RISK_TEXT[s.risk]));
+    if (s.note && NOTE_BADGE[s.note]) lbl.appendChild(el('span', 'risk risky', NOTE_BADGE[s.note]));
+    else if (s.risk && RISK_TEXT[s.risk]) lbl.appendChild(el('span', `risk ${s.risk}`, RISK_TEXT[s.risk]));
     li.appendChild(lbl);
     if (s.thought && s.status !== 'thinking') li.appendChild(el('div', 'why', s.thought));
     if (s.error) li.appendChild(el('div', 'err', s.error));
@@ -416,7 +474,7 @@ function renderAgent(st) {
     const card = el('div', `card${risky ? ' risky' : ''}`);
     card.appendChild(el('h4', '', risky ? '⚠ 이 단계는 되돌리기 어려울 수 있어요' : '이 단계를 실행할까요?'));
     card.appendChild(el('div', 'what', cur.action || cur.label));
-    if (risky) card.appendChild(el('div', 'warn', '저장·삭제·제출·전송·결제 같은 동작으로 보여요. 화면의 빨간 상자를 확인한 뒤 눌러 주세요.'));
+    if (risky) card.appendChild(el('div', 'warn', cur.warn || '저장·삭제·제출·전송·결제 같은 동작으로 보여요. 화면의 빨간 상자를 확인한 뒤 눌러 주세요.'));
     else if (cur.risk === 'erp') card.appendChild(el('div', 'why', 'ERP 탭의 동작이라 먼저 여쭤봐요. 화면의 보라색 상자가 누를 곳이에요.'));
     if (cur.thought) card.appendChild(el('div', 'why', cur.thought));
     const memo = el('textarea');
