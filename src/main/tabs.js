@@ -9,10 +9,12 @@ const ERP_PARTITION = 'persist:erp';
 const WEB_PARTITION = 'persist:web';
 
 class TabManager {
-  constructor({ window, config, onChange }) {
+  constructor({ window, config, onChange, webPreload = null, onClosed = null }) {
     this.window = window;
     this.config = config;
     this.onChange = onChange;
+    this.webPreload = webPreload; // 일반 탭에만 붙는 도우미(로그인 폼 저장·채우기). ERP 탭에는 안 붙임
+    this.onClosed = onClosed;
     this.tabs = new Map();
     this.order = [];
     this.activeId = null;
@@ -46,6 +48,7 @@ class TabManager {
         sandbox: true,
         webSecurity: true,
         spellcheck: false,
+        ...(kind === 'web' && this.webPreload ? { preload: this.webPreload, nodeIntegrationInSubFrames: true } : {}),
       },
     });
     const tab = { id, kind, view, title: kind === 'erp' ? 'ERP' : '새 탭', url, loading: false };
@@ -70,6 +73,7 @@ class TabManager {
       this.window.contentView.removeChildView(tab.view);
     }
     tab.view.webContents.close();
+    if (this.onClosed) this.onClosed(id);
     if (this.activeId === id) {
       const next = this.order[Math.max(0, idx - 1)];
       this.activeId = null;
@@ -106,6 +110,11 @@ class TabManager {
 
   erp() {
     return this.tabs.get(this.erpId) || null;
+  }
+
+  byWebContents(wc) {
+    for (const t of this.tabs.values()) if (t.view.webContents === wc) return t;
+    return null;
   }
 
   // ---------- 주소 이동 ----------

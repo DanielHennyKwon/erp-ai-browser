@@ -4,7 +4,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
-const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard } = require('electron');
+const { app, BaseWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
 const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, uniqueName } = require('./policy');
 const { readPageText, askAI } = require('./ai');
@@ -12,6 +12,9 @@ const { ErpWatcher } = require('./erp-session');
 const { readTables, defaultFileName } = require('./tables');
 const { buildXlsx, parseMarkdownTables } = require('./xlsx');
 const { AgentRun } = require('./agent-run');
+const { VaultService } = require('./vault');
+const { makeSafeStorageCipher } = require('./vault/store');
+const { VaultUi } = require('./vault-ui');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
@@ -25,6 +28,8 @@ let sidebarOpen = true;
 let config = null;
 let erpWatcher = null;
 let agent = null; // 지금 돌고 있는 맡기기(한 번에 하나)
+let vault = null; // 북마크·비밀번호 보관함(ERP 사용자별, 이 PC에만 암호화)
+let vaultUi = null;
 
 // ---------- 설정 ----------
 // 기본값은 앱 안의 config.json, 사용자별 덮어쓰기는 %APPDATA%\ERP AI Browser\config.json.
@@ -86,7 +91,30 @@ function createWindow() {
   shellView.webContents.on('will-navigate', (e) => e.preventDefault());
   shellView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
-  tabs = new TabManager({ window: win, config, onChange: (state) => sendToShell('tabs', state) });
+  tabs = new TabManager({
+    window: win,
+    config,
+    onChange: (state) => {
+      sendToShell('tabs', state);
+      if (vaultUi) vaultUi.onTabs();
+    },
+    webPreload: path.join(__dirname, '..', 'preload', 'tab-preload.js'),
+    onClosed: (id) => vaultUi && vaultUi.onTabClosed(id),
+  });
+  vaultUi = new VaultUi({
+    getWindow: () => win,
+    tabs,
+    vault,
+    sendToShell,
+    relayout: layout,
+    openUrl: (url, { newTab } = {}) => {
+      if (newTab) tabs.open(url, { fromKind: 'erp' });
+      else tabs.open(url, { fromKind: tabs.active() ? tabs.active().kind : 'erp' });
+    },
+  });
+  vaultUi.setupShellIpc(handleShell);
+  vaultUi.setupTabIpc();
+  vaultUi.setupManagerIpc();
 
   win.on('resize', layout);
   win.on('focus', () => erpWatcher && erpWatcher.check());
@@ -112,6 +140,8 @@ function startErpWatcher(erpTab) {
     onChange: (info) => {
       sendToShell('erp-session', { state: info.state, label: info.label });
       if (info.note) sendToShell('toast', info.note);
+      // 서버가 로그인을 확인해 준 사람의 보관함만 연다. 로그아웃·다른 사람이면 닫는다.
+      if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
     },
   });
   const wc = erpTab.view.webContents;
@@ -130,7 +160,8 @@ function layout() {
   const { width, height } = win.getContentBounds();
   shellView.setBounds({ x: 0, y: 0, width, height });
   const side = sidebarOpen ? SIDEBAR_WIDTH : 0;
-  tabs.setContentBounds({ x: 0, y: TOP_HEIGHT, width: Math.max(100, width - side), height: Math.max(100, height - TOP_HEIGHT) });
+  const top = TOP_HEIGHT + (vaultUi ? vaultUi.barHeight() : 0); // 알림 줄(비밀번호 저장·채우기)이 뜨면 그만큼 내림
+  tabs.setContentBounds({ x: 0, y: top, width: Math.max(100, width - side), height: Math.max(100, height - top) });
 }
 
 function toggleSidebar() {
@@ -167,16 +198,19 @@ function senderIsShell(event) {
   return shellView && event.sender === shellView.webContents;
 }
 
+function handleShell(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!senderIsShell(event)) throw new Error('not allowed');
+    return handler(...args);
+  });
+}
+
 function setupIpc() {
   const on = (channel, handler) =>
     ipcMain.on(channel, (event, ...args) => {
       if (senderIsShell(event)) handler(...args);
     });
-  const handle = (channel, handler) =>
-    ipcMain.handle(channel, (event, ...args) => {
-      if (!senderIsShell(event)) throw new Error('not allowed');
-      return handler(...args);
-    });
+  const handle = handleShell;
 
   on('tab:new', () => tabs.createWebTab('about:blank'));
   on('tab:activate', (id) => tabs.activate(Number(id)));
@@ -198,6 +232,7 @@ function setupIpc() {
     // ERP 파티션의 쿠키·저장소만 지운다. 일반 탭은 그대로.
     await session.fromPartition(ERP_PARTITION).clearStorageData();
     if (erpWatcher) erpWatcher.reset();
+    if (vault) vault.setUser(null, null); // 보관함도 닫고 잠금을 처음으로
     const erp = tabs.erp();
     if (erp) {
       erp.view.webContents.loadURL(config.erpUrl).catch(() => {});
@@ -396,6 +431,13 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     config = loadConfig();
+    vault = new VaultService({
+      baseDir: app.getPath('userData'),
+      config,
+      // 개발 중 리눅스 시험용으로만 약한 암호화를 허용(설치본·Windows에서는 쓰지 않음)
+      cipher: makeSafeStorageCipher(safeStorage, { allowWeak: !app.isPackaged && process.env.ERPAI_ALLOW_WEAK_CRYPTO === '1' }),
+      getSession: () => (erpWatcher ? erpWatcher.session : null),
+    });
     setupSessions();
     setupIpc();
     setupMenu();

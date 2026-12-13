@@ -76,7 +76,7 @@ button.chip:hover:not(:disabled) { border-color: var(--ai-2); color: var(--ai); 
 body:not(.no-sidebar) .ai-toggle { background: linear-gradient(135deg, var(--ai), var(--ai-2)); color: #fff; }
 
 /* ---------- AI 옆 창 ---------- */
-#sidebar { position: fixed; top: var(--top-h); right: 0; bottom: 0; width: var(--side-w); border-left: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
+#sidebar { position: fixed; top: calc(var(--top-h) + var(--bar-h, 0px)); right: 0; bottom: 0; width: var(--side-w); border-left: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
 body.no-sidebar #sidebar { display: none; }
 .side-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 8px; }
 .brand { display: flex; align-items: center; gap: 7px; font-size: 14px; }
@@ -159,3 +159,14 @@ body.no-sidebar #sidebar { display: none; }
 
 /* 탭 내용이 셸 위에 그려지므로 알림은 탭 줄 오른쪽 빈 곳에 띄운다 */
 #toast { position: fixed; top: 5px; right: 10px; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #1f2330; color: #fff; padding: 4px 12px; border-radius: 8px; z-index: 10; font-size: 12px; }
+
+/* ---------- 북마크·알림 줄 ---------- */
+button.star { font-size: 17px; color: var(--muted); }
+button.star.on { color: #e5a200; }
+#infobar { position: fixed; top: var(--top-h); left: 0; right: 0; height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #fbf8ff; border-bottom: 1px solid #e4dcf7; font-size: 13px; z-index: 5; }
+#infobar[hidden] { display: none; }
+#infobar .ib-icon { font-size: 15px; }
+#infobar .ib-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#infobar .ib-text b { font-weight: 700; }
+#infobar button { padding: 3px 11px; font-size: 12px; }
+body.has-bar { --bar-h: 40px; }

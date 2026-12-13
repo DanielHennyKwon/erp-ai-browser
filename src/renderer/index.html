@@ -20,12 +20,16 @@
         <span id="zone" class="zone"></span>
         <input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="주소나 검색어를 입력하세요" />
       </form>
+      <button id="star" class="icon star" title="이 페이지 북마크 (ERP 로그인 뒤)" disabled>☆</button>
+      <button id="bookmarks" class="ghost" title="내 북마크, 가져오기·내보내기, 비밀번호 보관함">북마크 ▾</button>
       <span id="erp-who" class="who" title="ERP에 로그인한 사람과 지금 고른 회사"></span>
       <button id="chrome" class="ghost" title="지금 페이지를 크롬으로 열기 (은행·홈택스처럼 보안 프로그램이 필요한 곳)">크롬으로</button>
       <button id="logout" class="ghost" title="이 브라우저에 저장된 ERP 로그인 정보 지우기">ERP 로그아웃</button>
       <button id="toggle-sidebar" class="ai-toggle" title="AI 옆 창 (Ctrl+Shift+A)">✦ AI</button>
     </div>
   </header>
+
+  <div id="infobar" hidden></div>
 
   <aside id="sidebar">
     <div class="side-head">

@@ -19,7 +19,7 @@ function pageTablesScript(rootSelector) {
   const cellText = (cell) => {
     let t = clean(cell.innerText);
     if (!t) {
-      const f = cell.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea');
+      const f = cell.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=password]), select, textarea');
       if (f) t = clean(f.tagName === 'SELECT' ? (f.selectedOptions[0] ? f.selectedOptions[0].text : '') : f.value);
     }
     return t.slice(0, 2000);

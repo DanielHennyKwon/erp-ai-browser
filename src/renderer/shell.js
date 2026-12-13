@@ -512,3 +512,75 @@ for (const b of document.querySelectorAll('.ex')) {
     $('agent-goal-input').focus();
   });
 }
+
+// ---------- 북마크 ☆ · [북마크] 메뉴 ----------
+let bmState = { ready: false, can: false, bookmarked: false };
+api.onBookmarkState((st) => {
+  bmState = st || bmState;
+  const b = $('star');
+  b.disabled = !bmState.can;
+  b.textContent = bmState.bookmarked ? '★' : '☆';
+  b.classList.toggle('on', !!bmState.bookmarked);
+  b.title = !bmState.ready ? bmState.message || 'ERP에 로그인하면 쓸 수 있어요' : bmState.bookmarked ? '북마크에서 빼기' : '이 페이지 북마크';
+});
+$('star').addEventListener('click', async () => {
+  const r = await api.bookmarkToggle();
+  if (r && r.message) toast(r.message);
+});
+$('bookmarks').addEventListener('click', (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  api.bookmarkMenu(r.left, r.bottom);
+});
+
+// ---------- 알림 줄: 비밀번호 저장할까요? / 저장된 로그인 채우기 ----------
+// 셸에는 비밀번호가 오지 않는다(사이트·아이디만).
+function ibButton(label, cls, onClick) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  if (cls) b.className = cls;
+  b.addEventListener('click', onClick);
+  return b;
+}
+api.onInfobar((bar) => {
+  const el = $('infobar');
+  el.textContent = '';
+  document.body.classList.toggle('has-bar', !!bar);
+  if (!bar) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  const icon = document.createElement('span');
+  icon.className = 'ib-icon';
+  icon.textContent = '🔐';
+  const text = document.createElement('span');
+  text.className = 'ib-text';
+  const strong = (t) => {
+    const b = document.createElement('b');
+    b.textContent = t;
+    return b;
+  };
+  const act = (a, id) => () => api.barAction(a, id);
+  const buttons = [];
+  if (bar.kind === 'save' || bar.kind === 'update') {
+    text.append(strong(bar.host), bar.kind === 'update' ? ' 비밀번호가 바뀌었어요. 보관함에 바꿔 저장할까요? (' : ' 로그인을 보관함에 암호화해 저장할까요? (', bar.username || '아이디 없음', ')');
+    if (bar.needPin) {
+      text.append(' · 먼저 보관함 비밀번호를 정해야 해요');
+      buttons.push(ibButton('보관함 비밀번호 정하기', 'primary', act('setup-pin')), ibButton('정했어요, 저장', '', act('save')));
+    } else {
+      buttons.push(ibButton(bar.kind === 'update' ? '바꿔 저장' : '저장', 'primary', act('save')));
+      if (bar.kind === 'save') buttons.push(ibButton('이 사이트는 안 함', 'ghost', act('never')));
+    }
+    buttons.push(ibButton('닫기', 'ghost', act('dismiss')));
+  } else if (bar.kind === 'fill') {
+    text.append(strong(bar.host), ` 에 저장된 로그인이 ${bar.count}개 있어요.`);
+    if (bar.canFill) {
+      for (const a of bar.accounts || []) buttons.push(ibButton(`채우기: ${a.username}`, 'primary', act('fill', a.id)));
+    } else {
+      text.append(' 채우려면 본인 확인이 필요해요.');
+      buttons.push(ibButton('본인 확인하고 채우기', 'primary', act('unlock')));
+    }
+    buttons.push(ibButton('닫기', 'ghost', act('dismiss')));
+  }
+  el.append(icon, text, ...buttons);
+});
