@@ -79,6 +79,8 @@ contextBridge.exposeInMainWorld('browserApi', {
   guardLock: () => ipcRenderer.invoke('guard:lock'),
   guardUnlock: (method, pin) => ipcRenderer.invoke('guard:unlock', { method: String(method || 'hello'), pin: String(pin || '') }),
   guardClearWeb: () => ipcRenderer.invoke('guard:clear-web'),
+  guardShared: (v) => ipcRenderer.invoke('guard:shared', !!v),
+  guardLogoutAll: () => ipcRenderer.invoke('guard:logout-all'),
   splitToggle: () => ipcRenderer.send('split:toggle'),
   splitRatio: (r) => ipcRenderer.send('split:ratio', Number(r) || 0.5),
   splitShrink: (v) => ipcRenderer.send('split:shrink', typeof v === 'boolean' ? v : null),

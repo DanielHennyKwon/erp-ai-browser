@@ -13,7 +13,8 @@ const BAR_HEIGHT = 40;
 const MENU_LIMIT = 300;
 
 class VaultUi {
-  constructor({ getWindow, tabs, vault, sendToShell, relayout, openUrl, webSession = null, now = Date.now }) {
+  constructor({ getWindow, tabs, vault, sendToShell, relayout, openUrl, webSession = null, now = Date.now, sharedPc = () => false }) {
+    this.sharedPc = sharedPc; // 여러 사람이 쓰는 PC면 구글도 자동 로그아웃(0.9.1)
     this.getWindow = getWindow;
     this.tabs = tabs;
     this.vault = vault;
@@ -191,7 +192,7 @@ class VaultUi {
     const min = p.logoutMin;
     const host = siteKey(url);
     if (!min || !host || !this.webSession) return;
-    if (p.keepGoogle && isGoogleHost(host)) return; // 구글은 크롬처럼 로그인 유지(0.9.1)
+    if (p.keepGoogle && !this.sharedPc() && isGoogleHost(host)) return; // 구글은 크롬처럼 로그인 유지(0.9.1). 여러 사람이 쓰는 PC면 구글도 자동 로그아웃
     const old = this.logoutTimers.get(host);
     if (old) clearTimeout(old.timer);
     const at = this.now() + min * 60000;
@@ -620,7 +621,7 @@ class VaultUi {
       return t && t.kind === 'web' ? v.siteOf(t.url || '') : null;
     });
     handle('v:lock:now', () => v.lockNow());
-    handle('v:prefs:get', () => ({ ...v.prefs(), timers: this.logoutTimerList() }));
+    handle('v:prefs:get', () => ({ ...v.prefs(), sharedPc: !!this.sharedPc(), timers: this.logoutTimerList() }));
     handle('v:prefs:set', (req) => v.setPrefs({ autoFill: req && 'autoFill' in req ? !!req.autoFill : undefined, logoutMin: req && 'logoutMin' in req ? Number(req.logoutMin) : undefined, keepGoogle: req && 'keepGoogle' in req ? !!req.keepGoogle : undefined }));
     handle('v:logout-now', (host) => this.logoutSite(String(host || '')));
     // 보관함 목록에서 [열고 로그인](0.8.1): 새 탭으로 열고, 로그인 화면이 뜨면 채우고 로그인 단추를 누른다

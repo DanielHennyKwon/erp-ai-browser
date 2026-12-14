@@ -44,6 +44,8 @@ let agent = null; // 지금 돌고 있는 맡기기(한 번에 하나)
 let vault = null; // 북마크·비밀번호 보관함(ERP 사용자별, 이 PC에만 암호화)
 let vaultUi = null;
 let guard = null; // 로그인 상태 보호(자리 비움·다시 로그인)
+let closingChecked = false; // 여러 사람이 쓰는 PC: 창 닫기 확인을 마쳤는지(0.9.1)
+let sharedAsked = false; // 이번 실행에서 '여러 사람이 쓰나요?'를 물었는지
 let chatgpt = null; // 내 ChatGPT 구독 연결(0.7.0, ERP 사용자별, 이 PC에만)
 let routineCipher = null; // 업무 지시함(0.8.0): ERP 사용자별, 이 PC에만 암호화
 let routineBook = null;
@@ -155,6 +157,7 @@ function createWindow() {
     sendToShell,
     relayout: layout,
     webSession: () => session.fromPartition(WEB_PARTITION),
+    sharedPc: () => !!(guard && guard.sharedPc), // 여러 사람이 쓰는 PC면 구글도 자동 로그아웃(0.9.1)
     openUrl: (url, { newTab } = {}) => {
       if (newTab) tabs.open(url, { fromKind: 'erp' });
       else tabs.open(url, { fromKind: tabs.active() ? tabs.active().kind : 'erp' });
@@ -166,6 +169,15 @@ function createWindow() {
 
   win.on('resize', layout);
   win.on('focus', () => erpWatcher && erpWatcher.check());
+  // 여러 사람이 쓰는 PC(0.9.1): 창을 닫을 때 구글 등 모든 로그인을 지울지 확인한다.
+  win.on('close', (e) => {
+    if (closingChecked || !guard || guard.sharedPc !== true) return;
+    e.preventDefault();
+    confirmCloseShared().catch(() => {
+      closingChecked = true;
+      if (win) win.close();
+    });
+  });
   win.on('closed', () => {
     win = null;
     DW.closeAllDetached();
@@ -225,7 +237,7 @@ function startErpWatcher(erpTab) {
       if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
       // 다시 로그인 보호: 서버가 확인한 로그인일 때만
       if (guard && erpWatcher && erpWatcher.identity && erpWatcher.identity.ok && erpWatcher.confirmedUserId()) {
-        guard.onLogin(erpWatcher.confirmedUserId()).catch(() => {});
+        guard.onLogin(erpWatcher.confirmedUserId()).then(() => askSharedPcOnce()).catch(() => {});
       } else if (guard) sendToShell('guard', guard.state());
     },
   });
@@ -434,6 +446,63 @@ async function clearWebLogins() {
   if (startTabsOn() && tabs.lockMode === 'none') openStartTabs({ activate: false });
 }
 
+// ---------- 여러 사람이 쓰는 PC(0.9.1) ----------
+// 저장소만 지운다(창을 닫는 중이라 탭을 다시 열지 않음).
+async function clearAllPartitions() {
+  for (const p of [ERP_PARTITION, WEB_PARTITION, CHATGPT_PARTITION]) {
+    await session.fromPartition(p).clearStorageData().catch(() => {});
+  }
+}
+
+const SHARED_RISK_TEXT = () => G.SHARED_RISK.map((t) => `· ${t}`).join('\n');
+
+async function confirmCloseShared() {
+  // 잠겨 있으면(자리를 뜬 사이 다른 사람이 닫는 경우) 묻지 않고 모두 지운다.
+  let clear = true;
+  if (!guard.locked) {
+    const r = await dialog.showMessageBox(win, {
+      type: 'question',
+      title: 'ERP AI Browser',
+      message: '이 PC는 여러 사람이 써요. 닫기 전에 모든 로그인을 지울까요?',
+      detail: `ERP와 구글·네이버 등 일반 탭 로그인을 모두 지우고 닫아요.\n지우지 않으면:\n${SHARED_RISK_TEXT()}`,
+      buttons: ['모두 로그아웃하고 닫기', '로그인 남기고 닫기', '취소'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    });
+    if (r.response === 2) return;
+    clear = r.response === 0;
+  }
+  if (clear) {
+    if (agent) agent.stop();
+    await clearAllPartitions();
+  }
+  closingChecked = true;
+  if (win) win.close();
+}
+
+// ERP 로그인이 처음 확인될 때 한 번 묻는다(아직 안 골랐을 때만, 실행마다 한 번).
+async function askSharedPcOnce() {
+  if (sharedAsked || !guard || guard.sharedPc !== null || !win || guard.locked) return;
+  sharedAsked = true;
+  const r = await dialog.showMessageBox(win, {
+    type: 'question',
+    title: 'ERP AI Browser',
+    message: '이 PC를 여러 사람이 쓰나요?',
+    detail:
+      `여러 사람이 같은 PC를 쓰면 이런 위험이 있어요.\n${SHARED_RISK_TEXT()}\n\n` +
+      `'여러 사람이 써요'를 고르면 자리를 뜰 때(${G.SHARED_GRACE_SEC}초 안에 본인 확인이 없을 때·Windows 잠금·절전), 창을 닫을 때, ERP 로그아웃할 때 구글 등 모든 로그인을 지울지 확인하고 지워요.\n` +
+      `'나 혼자 써요'를 고르면 구글 로그인은 크롬처럼 남겨 둬요. 나중에 [보호] 설정에서 바꿀 수 있어요.`,
+    buttons: ['여러 사람이 써요', '나 혼자 써요', '나중에 정할게요'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  });
+  if (r.response === 2) return;
+  const res = guard.setSharedPc(r.response === 0);
+  if (res && res.message) sendToShell('toast', res.message);
+}
+
 // ---------- 로그인 상태 보호 ----------
 function startGuard() {
   guard = new GuardService({
@@ -501,6 +570,23 @@ function setupIpc() {
   on('sidebar:toggle', toggleSidebar);
   on('erp:logout', async () => {
     // ERP 파티션의 쿠키·저장소만 지운다. 일반 탭은 그대로.
+    // 여러 사람이 쓰는 PC(0.9.1)면 구글 등 일반 탭 로그인도 함께 지울지 묻는다.
+    if (guard && guard.sharedPc === true && win) {
+      const r = await dialog.showMessageBox(win, {
+        type: 'question',
+        title: 'ERP AI Browser',
+        message: '이 PC는 여러 사람이 써요. 구글 등 일반 탭 로그인도 함께 지울까요?',
+        detail: `지우지 않으면 다음 사람이 앞 사람의 구글 메일·드라이브 등을 볼 수 있어요.`,
+        buttons: ['모두 로그아웃', 'ERP만 로그아웃'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (r.response === 0) {
+        await guard.logoutEverything('ERP 로그아웃하면서');
+        return;
+      }
+    }
     await clearErpLogin();
     sendToShell('toast', 'ERP 로그인 정보를 지웠습니다.');
   });
@@ -550,6 +636,8 @@ function setupIpc() {
   handle('guard:save', (req) => guard.save(String(req?.role || ''), req?.policy || {}));
   handle('guard:reset', (role) => guard.reset(String(role || '')));
   handle('guard:start-fresh', (v) => guard.setStartFresh(!!v));
+  handle('guard:shared', (v) => guard.setSharedPc(!!v));
+  handle('guard:logout-all', () => guard.logoutEverything('자리를 뜬다고 해서'));
   handle('guard:lock', () => {
     guard.lock('직접 잠가서');
     return { ok: true };

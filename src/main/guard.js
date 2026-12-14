@@ -4,6 +4,7 @@
 // - 다시 열기: Windows Hello(없으면 보관함 비밀번호) 또는 ERP 다시 로그인.
 // - 다시 로그인: 다른 사람이 ERP에 로그인하면 앞 사람의 일반 탭 로그인(구글·네이버 등)을 지우고 일반 탭을 닫는다.
 // - 설정은 이 PC에만(앱 데이터 폴더 guard.json). 바꾸기는 대표·관리자·운영자만. 비밀번호는 다루지 않는다.
+// - 여러 사람이 쓰는 PC(0.9.1): 고르면 자리를 뜰 때 구글 등 일반 탭 로그인까지 지울지 확인하고, 답이 없으면 모두 지운다.
 // 이 파일의 정책 함수는 Electron 없이 시험한다(test/guard.test.js).
 
 const crypto = require('node:crypto');
@@ -54,7 +55,20 @@ function normalizePolicy(p, role) {
   };
 }
 
-// 저장 파일 전체를 정리한다: { roles: {owner:{…}, …}, lastUser: 'sha256…' | null, startFresh: boolean }
+// 여러 사람이 쓰는 PC(0.9.1)
+// 자리를 뜬 것 같을 때 이 시간 안에 본인 확인(잠금 풀기)이 없으면 ERP와 구글 등 모든 로그인을 지운다.
+const SHARED_GRACE_SEC = 60;
+const SHARED_RISK = [
+  '구글·네이버 같은 사이트 로그인은 ERP와 따로 이 PC에 남아요. 다음 사람이 이 브라우저를 켜면 앞 사람의 메일·드라이브·캘린더가 그대로 보일 수 있어요.',
+  '보관함에 저장한 사이트에 자동으로 로그인된 채로 남을 수 있어요.',
+  '맡기기(AI)가 앞 사람의 로그인으로 사이트를 다룰 수 있어요.',
+];
+const SHARED_CHOICES = {
+  shared: '여러 사람이 써요: 자리를 뜰 때·창을 닫을 때·ERP 로그아웃할 때 구글 등 모든 로그인을 지울지 확인하고, 답이 없으면 모두 지움',
+  solo: '나 혼자 써요: 구글 로그인은 크롬처럼 남김(지금처럼)',
+};
+
+// 저장 파일 전체를 정리한다: { roles: {owner:{…}, …}, lastUser: 'sha256…' | null, startFresh: boolean, sharedPc: true|false|null }
 // startFresh(0.6.4, 기본 켬): 브라우저를 켤 때마다 앞 사람이 남긴 ERP 로그인을 지워, 켠 사람이 새로 로그인하게 한다.
 function normalizeSettings(raw) {
   const v = raw && typeof raw === 'object' ? raw : {};
@@ -62,7 +76,37 @@ function normalizeSettings(raw) {
   for (const r of ROLES) roles[r] = normalizePolicy(v.roles && v.roles[r], r);
   const lastUser = typeof v.lastUser === 'string' && /^[0-9a-f]{64}$/.test(v.lastUser) ? v.lastUser : null;
   const startFresh = typeof v.startFresh === 'boolean' ? v.startFresh : true;
-  return { roles, lastUser, startFresh };
+  const sharedPc = typeof v.sharedPc === 'boolean' ? v.sharedPc : null; // null = 아직 안 고름
+  return { roles, lastUser, startFresh, sharedPc };
+}
+
+// 여러 사람이 쓰는 PC이면 자리 비움 보호를 끌 수 없다: 감지 시간이 꺼져 있으면 역할 기본값, Windows 잠금·절전 때도 늘 처리.
+function effectivePolicy(policy, sharedPc, role) {
+  if (!sharedPc || !policy) return policy;
+  const d = DEFAULTS[role] || DEFAULTS.staff;
+  return {
+    ...policy,
+    idleMinutes: policy.idleMinutes || d.idleMinutes,
+    idleAction: policy.idleAction === 'none' ? 'lock' : policy.idleAction,
+    onSystemLock: true,
+  };
+}
+
+// 자리 비움 때 실제로 할 일. 여러 사람이 쓰는 PC이면:
+// - Windows 잠금·절전: 물어볼 사람이 없으니 바로 모두 로그아웃('logout_all')
+// - 입력 없음: 화면을 가리고 모두 로그아웃할지 확인('confirm_away'), 정한 시간 안에 본인 확인이 없으면 모두 로그아웃
+function awayStep(action, sharedPc, trigger) {
+  if (!action || !sharedPc) return action;
+  if (trigger === 'system' || action === 'logout_all') return 'logout_all';
+  return 'confirm_away';
+}
+
+// 여러 사람이 씀 ↔ 나 혼자 씀 바꾸기. 더 안전한 쪽(여러 사람)과 처음 고르기는 누구나, 혼자 씀으로 돌리기는 대표·관리자·운영자만.
+function canSetShared(role, current, next) {
+  if (next === true) return true;
+  if (current === null || current === undefined) return true;
+  if (current === false) return true;
+  return canEdit(role);
 }
 
 function policyFor(settings, role) {
@@ -106,6 +150,9 @@ function describeOptions() {
     unlockMethods: Object.entries(UNLOCK_METHODS).map(([id, name]) => ({ id, name })),
     relogin: Object.entries(RELOGIN).map(([id, name]) => ({ id, name })),
     defaults: DEFAULTS,
+    sharedRisk: SHARED_RISK,
+    sharedChoices: Object.entries(SHARED_CHOICES).map(([id, name]) => ({ id, name })),
+    sharedGraceSec: SHARED_GRACE_SEC,
   };
 }
 
@@ -126,6 +173,12 @@ module.exports = {
   UNLOCK_METHODS,
   RELOGIN,
   DEFAULTS,
+  SHARED_GRACE_SEC,
+  SHARED_RISK,
+  SHARED_CHOICES,
+  effectivePolicy,
+  awayStep,
+  canSetShared,
   roleOf,
   normalizePolicy,
   normalizeSettings,

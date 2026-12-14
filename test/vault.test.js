@@ -528,7 +528,7 @@ test('0.9.1: 크롬과 같은 사용자 에이전트, 구글은 자동 로그아
   const { VaultUi, isGoogleHost } = require('../src/main/vault-ui');
   assert.ok(isGoogleHost('accounts.google.com') && isGoogleHost('google.com') && isGoogleHost('mail.google.com'));
   assert.ok(!isGoogleHost('google.com.evil.example') && !isGoogleHost('notgoogle.com'));
-  const fake = (keepGoogle) => ({ vault: { prefs: () => ({ logoutMin: 30, keepGoogle }) }, webSession: () => ({}), logoutTimers: new Map(), now: () => 0, logoutSite: async () => {} });
+  const fake = (keepGoogle, shared = false) => ({ vault: { prefs: () => ({ logoutMin: 30, keepGoogle }) }, webSession: () => ({}), sharedPc: () => shared, logoutTimers: new Map(), now: () => 0, logoutSite: async () => {} });
   const a = fake(true);
   VaultUi.prototype.startLogoutTimer.call(a, 'https://accounts.google.com/signin');
   VaultUi.prototype.startLogoutTimer.call(a, 'https://shop.example/login');
@@ -536,5 +536,9 @@ test('0.9.1: 크롬과 같은 사용자 에이전트, 구글은 자동 로그아
   const b = fake(false);
   VaultUi.prototype.startLogoutTimer.call(b, 'https://accounts.google.com/signin');
   assert.deepEqual([...b.logoutTimers.keys()], ['accounts.google.com']);
-  for (const x of [a, b]) for (const t of x.logoutTimers.values()) clearTimeout(t.timer);
+  // 여러 사람이 쓰는 PC면 '구글 로그인 유지'를 켜 둬도 구글도 자동 로그아웃
+  const c = fake(true, true);
+  VaultUi.prototype.startLogoutTimer.call(c, 'https://accounts.google.com/signin');
+  assert.deepEqual([...c.logoutTimers.keys()], ['accounts.google.com']);
+  for (const x of [a, b, c]) for (const t of x.logoutTimers.values()) clearTimeout(t.timer);
 });

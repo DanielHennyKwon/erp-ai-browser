@@ -55,6 +55,11 @@
       <h2>화면이 잠겨 있어요</h2>
       <p id="lock-reason"></p>
       <p class="lock-who" id="lock-who"></p>
+      <div class="lock-away" id="lock-away" hidden>
+        <b>이 PC는 여러 사람이 써요. 자리를 뜨셨나요?</b>
+        <p id="lock-away-text"></p>
+        <button id="lock-away-logout" class="danger">네, 모두 로그아웃</button>
+      </div>
       <div class="lock-btns">
         <button id="unlock-hello" class="primary">Windows Hello로 열기</button>
         <button id="unlock-erp">ERP 다시 로그인으로 열기</button>
@@ -158,6 +163,7 @@
         <button id="guard-lock-now" class="primary">지금 잠그기</button>
         <button id="guard-clear-web" class="danger">일반 탭 로그인 지우기</button>
       </div>
+      <div class="guard-shared" id="guard-shared"></div>
       <div class="guard-roles" id="guard-roles"></div>
       <div class="guard-form" id="guard-form"></div>
       <p class="guard-note">설정은 이 PC에만 저장돼요. 바꾸기는 대표·관리자·운영자로 ERP에 로그인했을 때만 됩니다. Windows Hello가 없으면 보관함 비밀번호로, 그것도 없으면 ERP 다시 로그인으로 엽니다.</p>
