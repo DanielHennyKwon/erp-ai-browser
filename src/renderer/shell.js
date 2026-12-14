@@ -123,9 +123,10 @@ $('reload').addEventListener('click', () => {
   if (t && t.loading) api.stop();
   else api.reload();
 });
-$('chrome').addEventListener('click', () => api.openInChrome());
 $('logout').addEventListener('click', () => {
-  if (confirm('이 브라우저에 저장된 ERP 로그인 정보를 지울까요? 일반 탭은 그대로 둡니다.')) api.erpLogout();
+  // 여러 사람이 쓰는 PC(0.9.1)면 구글 등도 함께 지울지 브라우저가 따로 물어요.
+  if (guardState && guardState.sharedPc === true) api.erpLogout();
+  else if (confirm('이 브라우저에 저장된 ERP 로그인 정보를 지울까요? 일반 탭은 그대로 둡니다.')) api.erpLogout();
 });
 $('toggle-sidebar').addEventListener('click', () => api.toggleSidebar());
 
@@ -1017,7 +1018,7 @@ api.onInfobar((bar) => {
 });
 
 
-// ---------- 구글·네이버 탭 · [🔑 보관함] ----------
+// ---------- 구글 탭 · [🔑 보관함] ----------
 $('start-tabs').addEventListener('click', () => api.startTabsOpen());
 $('start-tabs').addEventListener('contextmenu', (e) => {
   e.preventDefault();
@@ -1124,12 +1125,32 @@ api.onGuard((st) => {
     $('unlock-hello').textContent = st.helloAvail === false ? 'Windows Hello 다시 시도' : 'Windows Hello로 열기';
     $('unlock-pin-form').hidden = !(st.hasPin && st.unlock !== 'erp_relogin' && st.helloAvail === false);
     $('unlock-erp').classList.toggle('primary', st.unlock === 'erp_relogin');
+    showAwayCountdown(st);
   } else {
+    showAwayCountdown(null);
     $('lock-msg').textContent = '';
     $('unlock-pin').value = '';
   }
   if (!$('pane-guard').hidden) renderGuard();
 });
+
+// 여러 사람이 쓰는 PC(0.9.1): 자리를 뜬 것 같으면 남은 초를 보여 주고, 본인 확인이 없으면 모두 로그아웃
+let awayTick = null;
+function showAwayCountdown(st) {
+  clearInterval(awayTick);
+  const box = $('lock-away');
+  if (!st || !st.awayDeadline) { box.hidden = true; return; }
+  box.hidden = false;
+  const draw = () => {
+    const left = Math.max(0, Math.ceil((st.awayDeadline - Date.now()) / 1000));
+    $('lock-away-text').textContent = left > 0
+      ? `${left}초 안에 본인 확인으로 잠금을 풀지 않으면 ERP와 구글 등 모든 로그인을 지워요. 자리를 뜨셨으면 지금 지워 주세요.`
+      : '모든 로그인을 지우는 중이에요…';
+  };
+  draw();
+  awayTick = setInterval(draw, 1000);
+}
+$('lock-away-logout').addEventListener('click', () => api.guardLogoutAll());
 
 async function tryUnlock(method, pin) {
   $('lock-msg').textContent = method === 'hello' ? 'Windows 확인 창을 띄웠어요…' : '';
@@ -1164,6 +1185,7 @@ async function renderGuard() {
   if (!guardView || guardView.locked) return;
   const v = guardView;
   $('guard-me').textContent = v.role ? `지금 로그인: ${v.roleName} · ${v.summary}` : `ERP 로그인 전이에요(직원 기준 적용) · ${v.summary}`;
+  renderShared(v);
   guardRole = guardRole || v.role || 'owner';
   const roles = $('guard-roles');
   roles.textContent = '';
@@ -1228,11 +1250,38 @@ async function renderGuard() {
     if (r.ok) setTimeout(renderGuard, 600);
   });
 }
+// 이 PC를 여러 사람이 쓰는지(0.9.1): 위험 알림과 고르기
+function renderShared(v) {
+  const box = $('guard-shared');
+  box.textContent = '';
+  box.classList.toggle('warn', v.sharedPc !== false);
+  box.appendChild(el('h4', '', '이 PC를 여러 사람이 쓰나요?'));
+  if (v.sharedPc === null) box.appendChild(el('div', 'why', '아직 정하지 않았어요. 같은 PC를 다른 사람과 같이 쓰면 아래 위험이 있어요.'));
+  const ul = document.createElement('ul');
+  for (const t of v.options.sharedRisk) ul.appendChild(el('li', '', t));
+  box.appendChild(ul);
+  for (const c of v.options.sharedChoices) {
+    const r = document.createElement('input');
+    r.type = 'radio';
+    r.name = 'guard-shared';
+    r.checked = (c.id === 'shared' && v.sharedPc === true) || (c.id === 'solo' && v.sharedPc === false);
+    r.addEventListener('change', async () => {
+      const res = await api.guardShared(c.id === 'shared');
+      toast((res && res.message) || '');
+      renderGuard();
+    });
+    const lab = el('label', '');
+    lab.append(r, el('span', '', c.name));
+    box.appendChild(lab);
+  }
+  if (v.sharedPc === true) box.appendChild(el('div', 'why', `자리 비움 보호는 끌 수 없어요(감지 끔이면 역할 기본 시간). Windows 잠금·절전 때는 묻지 않고 바로 모두 지워요. 자리를 뜬 것 같을 때는 ${v.options.sharedGraceSec}초 동안 기다려요.`));
+}
+
 $('guard-btn').addEventListener('click', () => openGuard().catch((err) => toast(`오류: ${err.message || err}`)));
 $('guard-close').addEventListener('click', () => showPane('ask'));
 $('guard-lock-now').addEventListener('click', () => api.guardLock());
 $('guard-clear-web').addEventListener('click', async () => {
-  if (!confirm('일반 탭을 모두 닫고 일반 탭 로그인(구글·네이버 등 쿠키)을 지울까요? ERP 로그인은 그대로입니다.')) return;
+  if (!confirm('일반 탭을 모두 닫고 일반 탭 로그인(구글 등 쿠키)을 지울까요? ERP 로그인은 그대로입니다.')) return;
   const r = await api.guardClearWeb();
   toast((r && r.message) || '지웠어요.');
 });

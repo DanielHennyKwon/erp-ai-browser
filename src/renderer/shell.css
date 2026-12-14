@@ -222,6 +222,12 @@ body.has-bar { --bar-h: 40px; }
 #lock .lock-icon { font-size: 34px; }
 #lock h2 { margin: 6px 0 8px; font-size: 18px; }
 #lock .lock-who, #lock .lock-note { color: var(--muted); font-size: 12px; }
+#lock .lock-away { background: #fff4e5; border: 1px solid #f0b46a; border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 13px; }
+#lock .lock-away p { margin: 6px 0 8px; color: var(--text); }
+.guard-shared { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 8px 10px; margin: 8px 0; font-size: 12px; }
+.guard-shared.warn { background: #fff4e5; border-color: #f0b46a; }
+.guard-shared ul { margin: 4px 0 6px 16px; padding: 0; }
+.guard-shared label { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; }
 #lock .lock-btns { display: flex; gap: 8px; justify-content: center; margin: 14px 0 8px; flex-wrap: wrap; }
 #lock form { display: flex; gap: 6px; justify-content: center; margin: 8px 0; }
 #lock form input { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; width: 200px; }

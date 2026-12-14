@@ -330,7 +330,10 @@ class TabManager {
     // 새 창 요청은 모두 탭으로 바꿔서 연다.
     // 세무 프로그램처럼 메뉴가 새 창으로 열리는 곳이 많아, 지금 탭을 바꾸지 않고 옆에 새 탭으로 연다(어느 탭이 열었는지 기억).
     // 사용자가 다른 탭을 보는 중이면(예: AI가 맡긴 탭에서 일하는 중) 그 탭을 빼앗지 않는다.
-    wc.setWindowOpenHandler(({ url }) => {
+    wc.setWindowOpenHandler((details) => {
+      const { url } = details;
+      // ERP 보조 창 떼어 내기(0.9.1): 창 이름이 erp-detach…이면 ERP 로그인을 그대로 쓰는 별도 창으로
+      if (tab.kind === 'erp' && this.erpPopups && this.erpPopups.wants(details)) return this.erpPopups.options();
       if (isWebUrl(url)) {
         setImmediate(() => {
           if (!this.tabs.has(tab.id)) return;
@@ -339,6 +342,10 @@ class TabManager {
         });
       }
       return { action: 'deny' };
+    });
+
+    wc.on('did-create-window', (child) => {
+      if (tab.kind === 'erp' && this.erpPopups) this.erpPopups.adopt(child);
     });
 
     // ERP 탭: ERP·Supabase 주소 밖으로 나가면 막고 일반 탭으로 넘긴다.

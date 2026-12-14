@@ -21,6 +21,7 @@ class GuardService {
   //   hasPin() → boolean
   //   emit(state)  셸로 상태
   //   toast(text)
+  //   now() → ms (시험용, 기본 Date.now)
   // }
   constructor(deps) {
     this.d = deps;
@@ -31,6 +32,16 @@ class GuardService {
     this.lockedUser = null; // 잠글 때 로그인해 있던 사람(해시)
     this.helloAvail = null;
     this.timer = null;
+    this.awayDeadline = null; // 여러 사람이 쓰는 PC: 이 시각까지 본인 확인이 없으면 모두 로그아웃(ms)
+    this.awayTimer = null;
+  }
+
+  _now() {
+    return this.d.now ? this.d.now() : Date.now();
+  }
+
+  get sharedPc() {
+    return this.settings.sharedPc;
   }
 
   _read() {
@@ -59,7 +70,8 @@ class GuardService {
   }
 
   policy() {
-    return G.policyFor(this.settings, this.role());
+    const role = this.role();
+    return G.effectivePolicy(G.policyFor(this.settings, role), this.settings.sharedPc, role);
   }
 
   start(intervalMs = 15000) {
@@ -68,6 +80,7 @@ class GuardService {
 
   stop() {
     clearInterval(this.timer);
+    clearTimeout(this.awayTimer);
   }
 
   state() {
@@ -84,6 +97,10 @@ class GuardService {
       hasPin: !!this.d.hasPin(),
       helloAvail: this.helloAvail,
       startFresh: this.settings.startFresh,
+      sharedPc: this.settings.sharedPc,
+      askShared: this.settings.sharedPc === null,
+      awayDeadline: this.awayDeadline,
+      graceSec: G.SHARED_GRACE_SEC,
     };
   }
 
@@ -114,6 +131,23 @@ class GuardService {
     return { ok: true, message: v ? '브라우저를 켤 때마다 ERP 로그인을 지워요. 켠 사람이 새로 로그인해요.' : '브라우저를 꺼도 ERP 로그인을 남겨 둬요.' };
   }
 
+  // 이 PC를 여러 사람이 쓰는지(0.9.1). v: true(여러 사람) | false(나 혼자)
+  setSharedPc(v) {
+    const next = !!v;
+    if (!G.canSetShared(this.d.currentRole(), this.settings.sharedPc, next)) {
+      return { ok: false, message: "'나 혼자 써요'로 돌리기는 대표·관리자·운영자로 ERP에 로그인했을 때만 할 수 있어요." };
+    }
+    this.settings.sharedPc = next;
+    this._save();
+    this._emit();
+    return {
+      ok: true,
+      message: next
+        ? `여러 사람이 쓰는 PC로 정했어요. 자리를 뜨면 화면을 가리고, ${G.SHARED_GRACE_SEC}초 안에 본인 확인이 없으면 ERP와 구글 등 모든 로그인을 지워요.`
+        : '혼자 쓰는 PC로 정했어요. 구글 로그인은 크롬처럼 남겨 둬요.',
+    };
+  }
+
   reset(role) {
     return this.save(role, G.DEFAULTS[role]);
   }
@@ -132,14 +166,18 @@ class GuardService {
 
   // Windows 잠금·절전
   async onSystemLock() {
-    const act = G.decideAway(this.policy(), { trigger: 'system', alreadyLocked: this.locked });
+    // 여러 사람이 쓰는 PC에서는 이미 잠겨 있어도(확인 기다리는 중 포함) 모두 지운다.
+    const act = G.decideAway(this.policy(), { trigger: 'system', alreadyLocked: this.locked && !this.settings.sharedPc });
     if (act) {
       this.awayDone = true;
-      await this.apply(act, 'Windows가 잠기거나 절전에 들어가서');
+      await this.apply(act, 'Windows가 잠기거나 절전에 들어가서', 'system');
     }
   }
 
-  async apply(action, why) {
+  async apply(action, why, trigger = 'idle') {
+    const step = G.awayStep(action, this.settings.sharedPc, trigger);
+    if (step === 'confirm_away') return this.confirmAway(why);
+    if (step === 'logout_all' && this.settings.sharedPc) return this.logoutEverything(why);
     if (action === 'lock') return this.lock(why);
     if (action === 'logout_erp') {
       this.d.stopAgent();
@@ -155,6 +193,36 @@ class GuardService {
     }
   }
 
+  // 여러 사람이 쓰는 PC: 화면을 가리고, 정한 시간 안에 본인 확인이 없으면 모두 로그아웃
+  confirmAway(why) {
+    this.lock(why);
+    this.awayDeadline = this._now() + G.SHARED_GRACE_SEC * 1000;
+    clearTimeout(this.awayTimer);
+    this.awayTimer = setTimeout(() => this.logoutEverything(`${G.SHARED_GRACE_SEC}초 동안 본인 확인이 없어서`).catch(() => {}), G.SHARED_GRACE_SEC * 1000);
+    if (this.awayTimer && this.awayTimer.unref) this.awayTimer.unref();
+    this._emit();
+  }
+
+  // ERP와 구글 등 일반 탭 로그인을 모두 지운다. 지운 뒤에는 남은 로그인이 없으니 잠금도 푼다(ERP 로그인 화면이 보임).
+  async logoutEverything(why = '자리를 떠서') {
+    clearTimeout(this.awayTimer);
+    this.awayTimer = null;
+    this.awayDeadline = null;
+    this.d.stopAgent();
+    await this.d.clearErp();
+    await this.d.clearWeb();
+    this.lockedUser = null;
+    if (this.locked) {
+      this.lockMode = 'none';
+      this.reason = '';
+      this.d.setLockMode('none');
+    }
+    this.awayDone = true;
+    this._emit();
+    this.d.toast(`${why} ERP와 구글 등 모든 로그인을 지웠어요.`);
+    return { ok: true };
+  }
+
   lock(why = '직접 잠가서') {
     this.d.stopAgent();
     this.lockedUser = G.userKey(this.d.currentUserId());
@@ -165,6 +233,9 @@ class GuardService {
   }
 
   _unlock(note) {
+    clearTimeout(this.awayTimer);
+    this.awayTimer = null;
+    this.awayDeadline = null;
     this.lockMode = 'none';
     this.reason = '';
     this.awayDone = false;
@@ -204,6 +275,9 @@ class GuardService {
 
   // ERP 로그인을 지우고 ERP 탭만 보이게 한다. 다시 로그인이 확인되면 onLogin에서 잠금을 푼다.
   async toErpRelogin() {
+    clearTimeout(this.awayTimer);
+    this.awayTimer = null;
+    this.awayDeadline = null;
     this.lockMode = 'erp';
     this.reason = 'ERP에 다시 로그인하면 잠금이 풀려요';
     this.d.setLockMode('erp');

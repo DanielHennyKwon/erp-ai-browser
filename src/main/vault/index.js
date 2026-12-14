@@ -286,14 +286,16 @@ class VaultService {
   // ---------- 편하게 쓰기 설정(0.8.1) ----------
   // autoFill: 저장된 사이트의 로그인 화면이 뜨면 아이디·비밀번호를 바로 채움(계정이 하나일 때). 기본 켬.
   // logoutMin: 보관함으로 로그인한 사이트를 이 시간(분)이 지나면 로그아웃(그 사이트 로그인 정보 지우기). 0이면 끔. 기본 30분.
+  // keepGoogle(0.9.1): 구글은 자동 로그아웃하지 않고 크롬처럼 로그인을 유지. 기본 켬.
   prefs() {
     const f = (this.user && this.user.lockFile) || {};
-    return { autoFill: f.autoFill !== false, logoutMin: LOGOUT_CHOICES.includes(f.logoutMin) ? f.logoutMin : 30 };
+    return { autoFill: f.autoFill !== false, logoutMin: LOGOUT_CHOICES.includes(f.logoutMin) ? f.logoutMin : 30, keepGoogle: f.keepGoogle !== false };
   }
 
-  setPrefs({ autoFill, logoutMin }) {
+  setPrefs({ autoFill, logoutMin, keepGoogle }) {
     const u = this._need();
     if (autoFill !== undefined) u.lockFile.autoFill = !!autoFill;
+    if (keepGoogle !== undefined) u.lockFile.keepGoogle = !!keepGoogle;
     if (logoutMin !== undefined) {
       const m = Number(logoutMin);
       if (!LOGOUT_CHOICES.includes(m)) throw new Error('자동 로그아웃 시간을 목록에서 골라 주세요');

@@ -3,7 +3,6 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
-const { spawn } = require('node:child_process');
 const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage, powerMonitor, screen, Notification } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
 const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, uniqueName } = require('./policy');
@@ -24,10 +23,12 @@ const AT = require('./asset-tax');
 const G = require('./guard');
 const { GuardService } = require('./guard-service');
 const ST = require('./start-tabs');
+const { chromeLikeUA } = require('./user-agent');
 const { windowsHello } = require('./vault/reauth');
 const { ChatGptLink } = require('./chatgpt');
 const { buildPrompt } = require('./ai-prompt');
 const DW = require('./detached');
+const { ErpPopups } = require('./erp-popups');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
@@ -44,6 +45,10 @@ let agent = null; // 지금 돌고 있는 맡기기(한 번에 하나)
 let vault = null; // 북마크·비밀번호 보관함(ERP 사용자별, 이 PC에만 암호화)
 let vaultUi = null;
 let guard = null; // 로그인 상태 보호(자리 비움·다시 로그인)
+let erpPopups = null; // ERP 보조 창 떼어 낸 창들(0.9.1)
+let popupUser = null; // 떼어 낸 창을 연 ERP 사용자
+let closingChecked = false; // 여러 사람이 쓰는 PC: 창 닫기 확인을 마쳤는지(0.9.1)
+let sharedAsked = false; // 이번 실행에서 '여러 사람이 쓰나요?'를 물었는지
 let chatgpt = null; // 내 ChatGPT 구독 연결(0.7.0, ERP 사용자별, 이 PC에만)
 let routineCipher = null; // 업무 지시함(0.8.0): ERP 사용자별, 이 PC에만 암호화
 let routineBook = null;
@@ -53,7 +58,7 @@ let taskBook = null; // AI 도우미 작업(0.9.0): ERP 사용자별, 이 PC에�
 let taskUid = null; // 지금 도는 세트 {id, name, reason, step, total}
 const CHATGPT_PARTITION = 'persist:chatgpt-login';
 
-// 화면 배치 기억(이 PC): 시작할 때 구글·네이버 탭을 열지
+// 화면 배치 기억(이 PC): 시작할 때 구글 탭을 열지
 function uiFile() {
   return path.join(app.getPath('userData'), 'ui.json');
 }
@@ -89,8 +94,12 @@ function loadConfig() {
 // ---------- 세션(파티션) 설정 ----------
 function setupSessions() {
   const allowed = new Set(['clipboard-sanitized-write', 'fullscreen']);
+  // 크롬과 같은 사용자 에이전트(0.9.1): 구글 로그인이 "안전하지 않은 브라우저"로 막히지 않게
+  const ua = chromeLikeUA(app.userAgentFallback);
+  app.userAgentFallback = ua;
   for (const name of [ERP_PARTITION, WEB_PARTITION, CHATGPT_PARTITION]) {
     const ses = session.fromPartition(name);
+    ses.setUserAgent(ua);
     ses.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
     ses.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
   }
@@ -143,6 +152,17 @@ function createWindow() {
     onClosed: (id) => vaultUi && vaultUi.onTabClosed(id),
   });
   tabs.onLayout = (info) => sendToShell('split', info);
+  erpPopups = new ErpPopups({
+    config,
+    partition: ERP_PARTITION,
+    screen,
+    BrowserWindow,
+    mainWindow: () => win,
+    isLocked: () => !!(tabs && tabs.lockMode !== 'none'),
+    openInMain: (url) => { if (tabs) { tabs.open(url, { fromKind: 'erp' }); if (win) win.focus(); } },
+    openWeb: (url) => { if (tabs) { tabs.createWebTab(url); if (win) win.focus(); } },
+  });
+  tabs.erpPopups = erpPopups;
   { const r = Number(readUi().splitRatio); if (Number.isFinite(r)) tabs.splitRatio = Math.min(0.8, Math.max(0.2, r)); }
   vaultUi = new VaultUi({
     getWindow: () => win,
@@ -151,6 +171,7 @@ function createWindow() {
     sendToShell,
     relayout: layout,
     webSession: () => session.fromPartition(WEB_PARTITION),
+    sharedPc: () => !!(guard && guard.sharedPc), // 여러 사람이 쓰는 PC면 구글도 자동 로그아웃(0.9.1)
     openUrl: (url, { newTab } = {}) => {
       if (newTab) tabs.open(url, { fromKind: 'erp' });
       else tabs.open(url, { fromKind: tabs.active() ? tabs.active().kind : 'erp' });
@@ -162,9 +183,19 @@ function createWindow() {
 
   win.on('resize', layout);
   win.on('focus', () => erpWatcher && erpWatcher.check());
+  // 여러 사람이 쓰는 PC(0.9.1): 창을 닫을 때 구글 등 모든 로그인을 지울지 확인한다.
+  win.on('close', (e) => {
+    if (closingChecked || !guard || guard.sharedPc !== true) return;
+    e.preventDefault();
+    confirmCloseShared().catch(() => {
+      closingChecked = true;
+      if (win) win.close();
+    });
+  });
   win.on('closed', () => {
     win = null;
     DW.closeAllDetached();
+    if (erpPopups) erpPopups.closeAll();
   });
 
   shellView.webContents.once('did-finish-load', async () => {
@@ -217,11 +248,18 @@ function startErpWatcher(erpTab) {
       { const before = routineUid; routines(); if (before !== routineUid) sendRoutines(); }
       { const before = taskUid; tasksBook(); if (before !== taskUid) sendToShell('tasks-user', { ok: !!taskBook }); }
       refreshQuota(); // 회사별 ERP AI 남은 사용량(0.6.6). 로그인·회사가 바뀌면 다시 묻는다.
+      // ERP 안에서 로그아웃했거나 다른 사람으로 바뀌면 떼어 낸 ERP 보조 창을 닫는다(0.9.1)
+      if (erpPopups) {
+        const uid = erpWatcher ? erpWatcher.confirmedUserId() : null;
+        if (info.state === 'out' || (uid && popupUser && uid !== popupUser)) erpPopups.closeAll();
+        if (uid) popupUser = uid;
+        else if (info.state === 'out') popupUser = null;
+      }
       // 서버가 로그인을 확인해 준 사람의 보관함만 연다. 로그아웃·다른 사람이면 닫는다.
       if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
       // 다시 로그인 보호: 서버가 확인한 로그인일 때만
       if (guard && erpWatcher && erpWatcher.identity && erpWatcher.identity.ok && erpWatcher.confirmedUserId()) {
-        guard.onLogin(erpWatcher.confirmedUserId()).catch(() => {});
+        guard.onLogin(erpWatcher.confirmedUserId()).then(() => askSharedPcOnce()).catch(() => {});
       } else if (guard) sendToShell('guard', guard.state());
     },
   });
@@ -259,7 +297,7 @@ function erpConfirmed() {
   return !!(erpWatcher && erpWatcher.confirmedUserId());
 }
 
-// ---------- 구글·네이버 탭 ----------
+// ---------- 구글 탭 ----------
 // 0.6.2의 오른쪽 창 설정(portalOpen)이 있으면 그대로 따른다.
 function startTabsOn() {
   const ui = readUi();
@@ -293,7 +331,7 @@ function startTabsMenu(pos) {
       checked: startTabsOn(),
       click: (item) => {
         writeUi({ startTabs: !!item.checked });
-        sendToShell('toast', item.checked ? '다음부터 시작할 때 구글·네이버 탭도 열어요' : '다음부터 시작할 때는 ERP 탭만 열어요');
+        sendToShell('toast', item.checked ? '다음부터 시작할 때 구글 탭도 열어요' : '다음부터 시작할 때는 ERP 탭만 열어요');
       },
     },
   ];
@@ -353,6 +391,7 @@ function tabMenu(id, pos) {
     items.push({ label: '탭 닫기', click: () => tabs.close(t.id) });
   } else {
     items.push({ label: tabs.split ? '2분할 끄기' : '화면 2분할 (ERP + 웹)', click: () => toggleSplit() });
+    items.push({ label: '지금 ERP 화면을 새 창으로 (다른 모니터에 크게)', enabled: tabs.lockMode === 'none', click: () => { const u = t.view.webContents.getURL(); if (erpPopups) erpPopups.openUrl(u); } });
   }
   Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(Number(pos?.x) || 0), y: Math.round(Number(pos?.y) || 0) });
 }
@@ -411,6 +450,7 @@ function sendToShell(channel, payload) {
 // ---------- 로그인 지우기 ----------
 // ERP 로그인만 지운다(ERP 파티션). 일반 탭은 그대로.
 async function clearErpLogin() {
+  if (erpPopups) erpPopups.closeAll(); // 떼어 낸 ERP 보조 창도 닫는다(0.9.1)
   await session.fromPartition(ERP_PARTITION).clearStorageData();
   if (erpWatcher) erpWatcher.reset();
   if (vault) vault.setUser(null, null); // 보관함도 닫고 잠금을 처음으로
@@ -421,13 +461,71 @@ async function clearErpLogin() {
   }
 }
 
-// 일반 탭을 모두 닫고 일반 탭 로그인(쿠키·저장소)을 지운다. 구글·네이버 탭은 켜 두었으면 첫 화면으로 다시 연다.
+// 일반 탭을 모두 닫고 일반 탭 로그인(쿠키·저장소)을 지운다. 구글 탭은 켜 두었으면 첫 화면으로 다시 연다.
 async function clearWebLogins() {
   DW.closeAllDetached();
   tabs.closeAllWeb();
   await session.fromPartition(WEB_PARTITION).clearStorageData();
   await session.fromPartition(CHATGPT_PARTITION).clearStorageData().catch(() => {}); // OpenAI 로그인 창의 로그인(토큰은 ERP 사용자별 파일이라 그대로)
   if (startTabsOn() && tabs.lockMode === 'none') openStartTabs({ activate: false });
+}
+
+// ---------- 여러 사람이 쓰는 PC(0.9.1) ----------
+// 저장소만 지운다(창을 닫는 중이라 탭을 다시 열지 않음).
+async function clearAllPartitions() {
+  for (const p of [ERP_PARTITION, WEB_PARTITION, CHATGPT_PARTITION]) {
+    await session.fromPartition(p).clearStorageData().catch(() => {});
+  }
+}
+
+const SHARED_RISK_TEXT = () => G.SHARED_RISK.map((t) => `· ${t}`).join('\n');
+
+async function confirmCloseShared() {
+  // 잠겨 있으면(자리를 뜬 사이 다른 사람이 닫는 경우) 묻지 않고 모두 지운다.
+  let clear = true;
+  if (!guard.locked) {
+    const r = await dialog.showMessageBox(win, {
+      type: 'question',
+      title: 'ERP AI Browser',
+      message: '이 PC는 여러 사람이 써요. 닫기 전에 모든 로그인을 지울까요?',
+      detail: `ERP와 구글·네이버 등 일반 탭 로그인을 모두 지우고 닫아요.\n지우지 않으면:\n${SHARED_RISK_TEXT()}`,
+      buttons: ['모두 로그아웃하고 닫기', '로그인 남기고 닫기', '취소'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    });
+    if (r.response === 2) return;
+    clear = r.response === 0;
+  }
+  if (clear) {
+    if (agent) agent.stop();
+    if (erpPopups) erpPopups.closeAll();
+    await clearAllPartitions();
+  }
+  closingChecked = true;
+  if (win) win.close();
+}
+
+// ERP 로그인이 처음 확인될 때 한 번 묻는다(아직 안 골랐을 때만, 실행마다 한 번).
+async function askSharedPcOnce() {
+  if (sharedAsked || !guard || guard.sharedPc !== null || !win || guard.locked) return;
+  sharedAsked = true;
+  const r = await dialog.showMessageBox(win, {
+    type: 'question',
+    title: 'ERP AI Browser',
+    message: '이 PC를 여러 사람이 쓰나요?',
+    detail:
+      `여러 사람이 같은 PC를 쓰면 이런 위험이 있어요.\n${SHARED_RISK_TEXT()}\n\n` +
+      `'여러 사람이 써요'를 고르면 자리를 뜰 때(${G.SHARED_GRACE_SEC}초 안에 본인 확인이 없을 때·Windows 잠금·절전), 창을 닫을 때, ERP 로그아웃할 때 구글 등 모든 로그인을 지울지 확인하고 지워요.\n` +
+      `'나 혼자 써요'를 고르면 구글 로그인은 크롬처럼 남겨 둬요. 나중에 [보호] 설정에서 바꿀 수 있어요.`,
+    buttons: ['여러 사람이 써요', '나 혼자 써요', '나중에 정할게요'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  });
+  if (r.response === 2) return;
+  const res = guard.setSharedPc(r.response === 0);
+  if (res && res.message) sendToShell('toast', res.message);
 }
 
 // ---------- 로그인 상태 보호 ----------
@@ -440,6 +538,7 @@ function startGuard() {
     setLockMode: (mode) => {
       tabs.setLockMode(mode);
       DW.setDetachedHidden(mode !== 'none'); // 떼어 낸 창도 잠금 중에는 숨김
+      if (erpPopups) erpPopups.setHidden(mode !== 'none'); // ERP 보조 창도(0.9.1)
       if (vaultUi && mode !== 'none') vaultUi.onTabs(); // 알림 줄 정리
       layout();
     },
@@ -456,25 +555,6 @@ function startGuard() {
   powerMonitor.on('lock-screen', () => guard.onSystemLock().catch(() => {}));
   powerMonitor.on('suspend', () => guard.onSystemLock().catch(() => {}));
   sendToShell('guard', guard.state());
-}
-
-// ---------- 크롬으로 열기 ----------
-// 은행·홈택스처럼 보안 프로그램이 필요한 사이트는 설치된 크롬으로 넘긴다. 크롬이 없으면 기본 브라우저로 연다.
-function openInChrome(url) {
-  if (!isWebUrl(url)) return;
-  if (process.platform === 'win32') {
-    const candidates = [
-      process.env['PROGRAMFILES'] && path.join(process.env['PROGRAMFILES'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      process.env['PROGRAMFILES(X86)'] && path.join(process.env['PROGRAMFILES(X86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      process.env['LOCALAPPDATA'] && path.join(process.env['LOCALAPPDATA'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    ].filter(Boolean);
-    const chrome = candidates.find((p) => fs.existsSync(p));
-    if (chrome) {
-      spawn(chrome, [url], { detached: true, stdio: 'ignore' }).unref();
-      return;
-    }
-  }
-  shell.openExternal(url);
 }
 
 // ---------- 셸 화면과 주고받는 통로 ----------
@@ -513,18 +593,31 @@ function setupIpc() {
   on('nav:forward', () => tabs.active()?.view.webContents.navigationHistory.goForward());
   on('nav:reload', () => tabs.active()?.view.webContents.reload());
   on('nav:stop', () => tabs.active()?.view.webContents.stop());
-  on('nav:chrome', () => {
-    const t = tabs.active();
-    if (t) openInChrome(t.view.webContents.getURL());
-  });
   on('sidebar:toggle', toggleSidebar);
   on('erp:logout', async () => {
     // ERP 파티션의 쿠키·저장소만 지운다. 일반 탭은 그대로.
+    // 여러 사람이 쓰는 PC(0.9.1)면 구글 등 일반 탭 로그인도 함께 지울지 묻는다.
+    if (guard && guard.sharedPc === true && win) {
+      const r = await dialog.showMessageBox(win, {
+        type: 'question',
+        title: 'ERP AI Browser',
+        message: '이 PC는 여러 사람이 써요. 구글 등 일반 탭 로그인도 함께 지울까요?',
+        detail: `지우지 않으면 다음 사람이 앞 사람의 구글 메일·드라이브 등을 볼 수 있어요.`,
+        buttons: ['모두 로그아웃', 'ERP만 로그아웃'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (r.response === 0) {
+        await guard.logoutEverything('ERP 로그아웃하면서');
+        return;
+      }
+    }
     await clearErpLogin();
     sendToShell('toast', 'ERP 로그인 정보를 지웠습니다.');
   });
 
-  // 구글·네이버 탭(0.6.3)
+  // 구글 탭(0.6.3)
   on('start-tabs:open', () => openStartTabs({ activate: true }));
   on('start-tabs:menu', (pos) => startTabsMenu(pos));
 
@@ -569,6 +662,8 @@ function setupIpc() {
   handle('guard:save', (req) => guard.save(String(req?.role || ''), req?.policy || {}));
   handle('guard:reset', (role) => guard.reset(String(role || '')));
   handle('guard:start-fresh', (v) => guard.setStartFresh(!!v));
+  handle('guard:shared', (v) => guard.setSharedPc(!!v));
+  handle('guard:logout-all', () => guard.logoutEverything('자리를 뜬다고 해서'));
   handle('guard:lock', () => {
     guard.lock('직접 잠가서');
     return { ok: true };
@@ -576,7 +671,7 @@ function setupIpc() {
   handle('guard:unlock', (req) => guard.unlock(String(req?.method || 'hello'), String(req?.pin || '')));
   handle('guard:clear-web', async () => {
     await clearWebLogins();
-    return { ok: true, message: '일반 탭을 닫고 일반 탭 로그인(구글·네이버 등)을 지웠어요.' };
+    return { ok: true, message: '일반 탭을 닫고 일반 탭 로그인(구글 등)을 지웠어요.' };
   });
 
   // AI: 사용자가 사이드패널에서 누를 때만 탭 글을 읽는다.
