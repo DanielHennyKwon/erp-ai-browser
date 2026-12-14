@@ -3,7 +3,6 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
-const { spawn } = require('node:child_process');
 const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage, powerMonitor, screen, Notification } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
 const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, uniqueName } = require('./policy');
@@ -53,7 +52,7 @@ let taskBook = null; // AI 도우미 작업(0.9.0): ERP 사용자별, 이 PC에�
 let taskUid = null; // 지금 도는 세트 {id, name, reason, step, total}
 const CHATGPT_PARTITION = 'persist:chatgpt-login';
 
-// 화면 배치 기억(이 PC): 시작할 때 구글·네이버 탭을 열지
+// 화면 배치 기억(이 PC): 시작할 때 구글 탭을 열지
 function uiFile() {
   return path.join(app.getPath('userData'), 'ui.json');
 }
@@ -259,7 +258,7 @@ function erpConfirmed() {
   return !!(erpWatcher && erpWatcher.confirmedUserId());
 }
 
-// ---------- 구글·네이버 탭 ----------
+// ---------- 구글 탭 ----------
 // 0.6.2의 오른쪽 창 설정(portalOpen)이 있으면 그대로 따른다.
 function startTabsOn() {
   const ui = readUi();
@@ -293,7 +292,7 @@ function startTabsMenu(pos) {
       checked: startTabsOn(),
       click: (item) => {
         writeUi({ startTabs: !!item.checked });
-        sendToShell('toast', item.checked ? '다음부터 시작할 때 구글·네이버 탭도 열어요' : '다음부터 시작할 때는 ERP 탭만 열어요');
+        sendToShell('toast', item.checked ? '다음부터 시작할 때 구글 탭도 열어요' : '다음부터 시작할 때는 ERP 탭만 열어요');
       },
     },
   ];
@@ -421,7 +420,7 @@ async function clearErpLogin() {
   }
 }
 
-// 일반 탭을 모두 닫고 일반 탭 로그인(쿠키·저장소)을 지운다. 구글·네이버 탭은 켜 두었으면 첫 화면으로 다시 연다.
+// 일반 탭을 모두 닫고 일반 탭 로그인(쿠키·저장소)을 지운다. 구글 탭은 켜 두었으면 첫 화면으로 다시 연다.
 async function clearWebLogins() {
   DW.closeAllDetached();
   tabs.closeAllWeb();
@@ -456,25 +455,6 @@ function startGuard() {
   powerMonitor.on('lock-screen', () => guard.onSystemLock().catch(() => {}));
   powerMonitor.on('suspend', () => guard.onSystemLock().catch(() => {}));
   sendToShell('guard', guard.state());
-}
-
-// ---------- 크롬으로 열기 ----------
-// 은행·홈택스처럼 보안 프로그램이 필요한 사이트는 설치된 크롬으로 넘긴다. 크롬이 없으면 기본 브라우저로 연다.
-function openInChrome(url) {
-  if (!isWebUrl(url)) return;
-  if (process.platform === 'win32') {
-    const candidates = [
-      process.env['PROGRAMFILES'] && path.join(process.env['PROGRAMFILES'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      process.env['PROGRAMFILES(X86)'] && path.join(process.env['PROGRAMFILES(X86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      process.env['LOCALAPPDATA'] && path.join(process.env['LOCALAPPDATA'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    ].filter(Boolean);
-    const chrome = candidates.find((p) => fs.existsSync(p));
-    if (chrome) {
-      spawn(chrome, [url], { detached: true, stdio: 'ignore' }).unref();
-      return;
-    }
-  }
-  shell.openExternal(url);
 }
 
 // ---------- 셸 화면과 주고받는 통로 ----------
@@ -513,10 +493,6 @@ function setupIpc() {
   on('nav:forward', () => tabs.active()?.view.webContents.navigationHistory.goForward());
   on('nav:reload', () => tabs.active()?.view.webContents.reload());
   on('nav:stop', () => tabs.active()?.view.webContents.stop());
-  on('nav:chrome', () => {
-    const t = tabs.active();
-    if (t) openInChrome(t.view.webContents.getURL());
-  });
   on('sidebar:toggle', toggleSidebar);
   on('erp:logout', async () => {
     // ERP 파티션의 쿠키·저장소만 지운다. 일반 탭은 그대로.
@@ -524,7 +500,7 @@ function setupIpc() {
     sendToShell('toast', 'ERP 로그인 정보를 지웠습니다.');
   });
 
-  // 구글·네이버 탭(0.6.3)
+  // 구글 탭(0.6.3)
   on('start-tabs:open', () => openStartTabs({ activate: true }));
   on('start-tabs:menu', (pos) => startTabsMenu(pos));
 
@@ -576,7 +552,7 @@ function setupIpc() {
   handle('guard:unlock', (req) => guard.unlock(String(req?.method || 'hello'), String(req?.pin || '')));
   handle('guard:clear-web', async () => {
     await clearWebLogins();
-    return { ok: true, message: '일반 탭을 닫고 일반 탭 로그인(구글·네이버 등)을 지웠어요.' };
+    return { ok: true, message: '일반 탭을 닫고 일반 탭 로그인(구글 등)을 지웠어요.' };
   });
 
   // AI: 사용자가 사이드패널에서 누를 때만 탭 글을 읽는다.

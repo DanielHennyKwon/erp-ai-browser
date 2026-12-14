@@ -459,9 +459,9 @@ test('북마크(0.6.3): 크롬 JSON·HTML 가져오기도 북마크바를 북마
   assert.equal(v.barItems(), null);
 });
 
-test('구글·네이버 탭(0.6.3): 기본 탭, 설정, 이미 열린 탭 찾기', () => {
+test('구글 탭(0.6.3, 0.9.1부터 구글만): 기본 탭, 설정, 이미 열린 탭 찾기', () => {
   const ST = require('../src/main/start-tabs');
-  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.name), ['구글', '네이버']);
+  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.name), ['구글']);
   assert.deepEqual(ST.startTabsFrom({ startTabs: [{ name: 'A', url: 'http://a' }] }), ST.DEFAULT_START_TABS, 'https만');
   assert.deepEqual(ST.startTabsFrom({ portalPanes: [{ name: 'B', url: 'https://b.example/' }] }).map((p) => p.url), ['https://b.example/'], '0.6.2 설정 이어 쓰기');
   const tabs = [

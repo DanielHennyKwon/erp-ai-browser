@@ -123,7 +123,6 @@ $('reload').addEventListener('click', () => {
   if (t && t.loading) api.stop();
   else api.reload();
 });
-$('chrome').addEventListener('click', () => api.openInChrome());
 $('logout').addEventListener('click', () => {
   if (confirm('이 브라우저에 저장된 ERP 로그인 정보를 지울까요? 일반 탭은 그대로 둡니다.')) api.erpLogout();
 });
@@ -1017,7 +1016,7 @@ api.onInfobar((bar) => {
 });
 
 
-// ---------- 구글·네이버 탭 · [🔑 보관함] ----------
+// ---------- 구글 탭 · [🔑 보관함] ----------
 $('start-tabs').addEventListener('click', () => api.startTabsOpen());
 $('start-tabs').addEventListener('contextmenu', (e) => {
   e.preventDefault();
@@ -1232,7 +1231,7 @@ $('guard-btn').addEventListener('click', () => openGuard().catch((err) => toast(
 $('guard-close').addEventListener('click', () => showPane('ask'));
 $('guard-lock-now').addEventListener('click', () => api.guardLock());
 $('guard-clear-web').addEventListener('click', async () => {
-  if (!confirm('일반 탭을 모두 닫고 일반 탭 로그인(구글·네이버 등 쿠키)을 지울까요? ERP 로그인은 그대로입니다.')) return;
+  if (!confirm('일반 탭을 모두 닫고 일반 탭 로그인(구글 등 쿠키)을 지울까요? ERP 로그인은 그대로입니다.')) return;
   const r = await api.guardClearWeb();
   toast((r && r.message) || '지웠어요.');
 });

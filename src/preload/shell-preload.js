@@ -17,7 +17,6 @@ contextBridge.exposeInMainWorld('browserApi', {
   forward: () => ipcRenderer.send('nav:forward'),
   reload: () => ipcRenderer.send('nav:reload'),
   stop: () => ipcRenderer.send('nav:stop'),
-  openInChrome: () => ipcRenderer.send('nav:chrome'),
   toggleSidebar: () => ipcRenderer.send('sidebar:toggle'),
   erpLogout: () => ipcRenderer.send('erp:logout'),
   ask: (req) => ipcRenderer.invoke('ai:ask', req),
