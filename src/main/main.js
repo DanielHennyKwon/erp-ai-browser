@@ -28,6 +28,7 @@ const { windowsHello } = require('./vault/reauth');
 const { ChatGptLink } = require('./chatgpt');
 const { buildPrompt } = require('./ai-prompt');
 const DW = require('./detached');
+const { ErpPopups } = require('./erp-popups');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
@@ -44,6 +45,8 @@ let agent = null; // 지금 돌고 있는 맡기기(한 번에 하나)
 let vault = null; // 북마크·비밀번호 보관함(ERP 사용자별, 이 PC에만 암호화)
 let vaultUi = null;
 let guard = null; // 로그인 상태 보호(자리 비움·다시 로그인)
+let erpPopups = null; // ERP 보조 창 떼어 낸 창들(0.9.1)
+let popupUser = null; // 떼어 낸 창을 연 ERP 사용자
 let closingChecked = false; // 여러 사람이 쓰는 PC: 창 닫기 확인을 마쳤는지(0.9.1)
 let sharedAsked = false; // 이번 실행에서 '여러 사람이 쓰나요?'를 물었는지
 let chatgpt = null; // 내 ChatGPT 구독 연결(0.7.0, ERP 사용자별, 이 PC에만)
@@ -149,6 +152,17 @@ function createWindow() {
     onClosed: (id) => vaultUi && vaultUi.onTabClosed(id),
   });
   tabs.onLayout = (info) => sendToShell('split', info);
+  erpPopups = new ErpPopups({
+    config,
+    partition: ERP_PARTITION,
+    screen,
+    BrowserWindow,
+    mainWindow: () => win,
+    isLocked: () => !!(tabs && tabs.lockMode !== 'none'),
+    openInMain: (url) => { if (tabs) { tabs.open(url, { fromKind: 'erp' }); if (win) win.focus(); } },
+    openWeb: (url) => { if (tabs) { tabs.createWebTab(url); if (win) win.focus(); } },
+  });
+  tabs.erpPopups = erpPopups;
   { const r = Number(readUi().splitRatio); if (Number.isFinite(r)) tabs.splitRatio = Math.min(0.8, Math.max(0.2, r)); }
   vaultUi = new VaultUi({
     getWindow: () => win,
@@ -181,6 +195,7 @@ function createWindow() {
   win.on('closed', () => {
     win = null;
     DW.closeAllDetached();
+    if (erpPopups) erpPopups.closeAll();
   });
 
   shellView.webContents.once('did-finish-load', async () => {
@@ -233,6 +248,13 @@ function startErpWatcher(erpTab) {
       { const before = routineUid; routines(); if (before !== routineUid) sendRoutines(); }
       { const before = taskUid; tasksBook(); if (before !== taskUid) sendToShell('tasks-user', { ok: !!taskBook }); }
       refreshQuota(); // 회사별 ERP AI 남은 사용량(0.6.6). 로그인·회사가 바뀌면 다시 묻는다.
+      // ERP 안에서 로그아웃했거나 다른 사람으로 바뀌면 떼어 낸 ERP 보조 창을 닫는다(0.9.1)
+      if (erpPopups) {
+        const uid = erpWatcher ? erpWatcher.confirmedUserId() : null;
+        if (info.state === 'out' || (uid && popupUser && uid !== popupUser)) erpPopups.closeAll();
+        if (uid) popupUser = uid;
+        else if (info.state === 'out') popupUser = null;
+      }
       // 서버가 로그인을 확인해 준 사람의 보관함만 연다. 로그아웃·다른 사람이면 닫는다.
       if (erpWatcher && vault) vault.setUser(erpWatcher.session, erpWatcher.identity);
       // 다시 로그인 보호: 서버가 확인한 로그인일 때만
@@ -369,6 +391,7 @@ function tabMenu(id, pos) {
     items.push({ label: '탭 닫기', click: () => tabs.close(t.id) });
   } else {
     items.push({ label: tabs.split ? '2분할 끄기' : '화면 2분할 (ERP + 웹)', click: () => toggleSplit() });
+    items.push({ label: '지금 ERP 화면을 새 창으로 (다른 모니터에 크게)', enabled: tabs.lockMode === 'none', click: () => { const u = t.view.webContents.getURL(); if (erpPopups) erpPopups.openUrl(u); } });
   }
   Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(Number(pos?.x) || 0), y: Math.round(Number(pos?.y) || 0) });
 }
@@ -427,6 +450,7 @@ function sendToShell(channel, payload) {
 // ---------- 로그인 지우기 ----------
 // ERP 로그인만 지운다(ERP 파티션). 일반 탭은 그대로.
 async function clearErpLogin() {
+  if (erpPopups) erpPopups.closeAll(); // 떼어 낸 ERP 보조 창도 닫는다(0.9.1)
   await session.fromPartition(ERP_PARTITION).clearStorageData();
   if (erpWatcher) erpWatcher.reset();
   if (vault) vault.setUser(null, null); // 보관함도 닫고 잠금을 처음으로
@@ -475,6 +499,7 @@ async function confirmCloseShared() {
   }
   if (clear) {
     if (agent) agent.stop();
+    if (erpPopups) erpPopups.closeAll();
     await clearAllPartitions();
   }
   closingChecked = true;
@@ -513,6 +538,7 @@ function startGuard() {
     setLockMode: (mode) => {
       tabs.setLockMode(mode);
       DW.setDetachedHidden(mode !== 'none'); // 떼어 낸 창도 잠금 중에는 숨김
+      if (erpPopups) erpPopups.setHidden(mode !== 'none'); // ERP 보조 창도(0.9.1)
       if (vaultUi && mode !== 'none') vaultUi.onTabs(); // 알림 줄 정리
       layout();
     },
