@@ -478,7 +478,8 @@ test('구글 탭(0.6.3, 0.9.1부터 구글만): 기본 탭, 설정, 이미 열�
 test('보관함(0.8.1): 자동 채우기·자동 로그아웃 설정, 로그인 화면 주소, 열고 로그인', async () => {
   const { v, session } = service();
   v.setUser(session, { ok: true });
-  assert.deepEqual(v.prefs(), { autoFill: true, logoutMin: 30 }); // 기본: 자동 채우기 켬, 30분 뒤 로그아웃
+  assert.deepEqual(v.prefs(), { autoFill: true, logoutMin: 30, keepGoogle: true }); // 기본: 자동 채우기 켬, 30분 뒤 로그아웃, 구글은 로그인 유지
+  v.setPrefs({ keepGoogle: false }); assert.equal(v.prefs().keepGoogle, false); v.setPrefs({ keepGoogle: true });
   const p = v.captured({ url: 'https://shop.example/member/login?token=abc#x', username: 'kim', password: 'pw!' });
   await v.saveCaptured(p);
   const e = (await v.loginList()).entries[0];
@@ -517,4 +518,23 @@ test('자동 로그아웃(0.8.1): 그 사이트와 상위 도메인 쿠키만 �
   assert.equal(await clearSiteLogin(ses, 'nid.naver.com'), 1);
   assert.deepEqual(removed, ['https://naver.com/ NID_AUT']);
   assert.deepEqual(cleared, ['https://nid.naver.com', 'https://www.nid.naver.com']);
+});
+
+test('0.9.1: 크롬과 같은 사용자 에이전트, 구글은 자동 로그아웃 빼기', () => {
+  const { chromeLikeUA } = require('../src/main/user-agent');
+  const ua = chromeLikeUA('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ERP AI Browser/0.9.1 Chrome/134.0.6998.44 Electron/35.0.0 Safari/537.36');
+  assert.equal(ua, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36');
+  assert.ok(!/Electron|ERP AI/.test(ua));
+  const { VaultUi, isGoogleHost } = require('../src/main/vault-ui');
+  assert.ok(isGoogleHost('accounts.google.com') && isGoogleHost('google.com') && isGoogleHost('mail.google.com'));
+  assert.ok(!isGoogleHost('google.com.evil.example') && !isGoogleHost('notgoogle.com'));
+  const fake = (keepGoogle) => ({ vault: { prefs: () => ({ logoutMin: 30, keepGoogle }) }, webSession: () => ({}), logoutTimers: new Map(), now: () => 0, logoutSite: async () => {} });
+  const a = fake(true);
+  VaultUi.prototype.startLogoutTimer.call(a, 'https://accounts.google.com/signin');
+  VaultUi.prototype.startLogoutTimer.call(a, 'https://shop.example/login');
+  assert.deepEqual([...a.logoutTimers.keys()], ['shop.example']);
+  const b = fake(false);
+  VaultUi.prototype.startLogoutTimer.call(b, 'https://accounts.google.com/signin');
+  assert.deepEqual([...b.logoutTimers.keys()], ['accounts.google.com']);
+  for (const x of [a, b]) for (const t of x.logoutTimers.values()) clearTimeout(t.timer);
 });

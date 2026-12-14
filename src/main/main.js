@@ -23,6 +23,7 @@ const AT = require('./asset-tax');
 const G = require('./guard');
 const { GuardService } = require('./guard-service');
 const ST = require('./start-tabs');
+const { chromeLikeUA } = require('./user-agent');
 const { windowsHello } = require('./vault/reauth');
 const { ChatGptLink } = require('./chatgpt');
 const { buildPrompt } = require('./ai-prompt');
@@ -88,8 +89,12 @@ function loadConfig() {
 // ---------- 세션(파티션) 설정 ----------
 function setupSessions() {
   const allowed = new Set(['clipboard-sanitized-write', 'fullscreen']);
+  // 크롬과 같은 사용자 에이전트(0.9.1): 구글 로그인이 "안전하지 않은 브라우저"로 막히지 않게
+  const ua = chromeLikeUA(app.userAgentFallback);
+  app.userAgentFallback = ua;
   for (const name of [ERP_PARTITION, WEB_PARTITION, CHATGPT_PARTITION]) {
     const ses = session.fromPartition(name);
+    ses.setUserAgent(ua);
     ses.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
     ses.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
   }

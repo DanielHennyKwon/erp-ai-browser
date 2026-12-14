@@ -339,8 +339,12 @@ function renderSettings(st) {
     fill.addEventListener('change', async () => { const r = await call(api.prefsSet({ autoFill: fill.checked })); if (r) toast(fill.checked ? '저장된 사이트에 가면 아이디·비밀번호를 바로 채워요' : '아이디 칸을 누를 때만 채워요'); });
     const sel = h('select', {}, ...[[0, '끄기'], [10, '10분'], [30, '30분'], [60, '1시간'], [120, '2시간'], [240, '4시간']].map(([m, t]) => { const o = h('option', { value: String(m) }, t); if (m === p.logoutMin) o.selected = true; return o; }));
     sel.addEventListener('change', async () => { const r = await call(api.prefsSet({ logoutMin: Number(sel.value) })); if (r) toast(r.logoutMin ? `보관함으로 로그인한 사이트는 ${sel.options[sel.selectedIndex].text} 뒤 자동 로그아웃해요` : '자동 로그아웃을 껐어요'); });
+    const keepG = h('input', { type: 'checkbox' });
+    keepG.checked = p.keepGoogle !== false;
+    keepG.addEventListener('change', async () => { const r = await call(api.prefsSet({ keepGoogle: keepG.checked })); if (r) toast(keepG.checked ? '구글은 자동 로그아웃하지 않고 로그인을 유지해요' : '구글도 정한 시간 뒤 자동 로그아웃해요'); });
     easy.append(
       h('label', { class: 'row' }, fill, ' 저장된 사이트에 가면 아이디·비밀번호 자동 입력 (계정이 여럿이면 고르는 줄이 떠요)'),
+      h('label', { class: 'row' }, keepG, ' 구글은 크롬처럼 로그인 유지 (자동 로그아웃 빼기, 껐다 켜도 그대로)'),
       h('div', { class: 'row' }, h('span', {}, '보관함 계정으로 로그인한 사이트 자동 로그아웃: '), sel),
       h('p', { class: 'muted' }, '로그인하고 정한 시간이 지나면 그 사이트의 로그인 정보(쿠키)를 지우고 탭을 새로 고쳐요. 다른 사이트는 그대로예요. 아이디·비밀번호를 넣으면 저장할지 늘 여쭤봐요(저장을 묻지 않기로 한 사이트는 빼고).'),
     );

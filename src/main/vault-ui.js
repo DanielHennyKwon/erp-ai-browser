@@ -187,9 +187,11 @@ class VaultUi {
   // ---------- 자동 로그아웃(0.8.1) ----------
   // 보관함에 저장된 사이트에 로그인하면(저장된 계정으로 보내거나 새로 저장하면) 정한 시간 뒤 그 사이트 로그인 정보를 지우고 탭을 새로 고친다.
   startLogoutTimer(url) {
-    const min = this.vault.prefs().logoutMin;
+    const p = this.vault.prefs();
+    const min = p.logoutMin;
     const host = siteKey(url);
     if (!min || !host || !this.webSession) return;
+    if (p.keepGoogle && isGoogleHost(host)) return; // 구글은 크롬처럼 로그인 유지(0.9.1)
     const old = this.logoutTimers.get(host);
     if (old) clearTimeout(old.timer);
     const at = this.now() + min * 60000;
@@ -619,7 +621,7 @@ class VaultUi {
     });
     handle('v:lock:now', () => v.lockNow());
     handle('v:prefs:get', () => ({ ...v.prefs(), timers: this.logoutTimerList() }));
-    handle('v:prefs:set', (req) => v.setPrefs({ autoFill: req && 'autoFill' in req ? !!req.autoFill : undefined, logoutMin: req && 'logoutMin' in req ? Number(req.logoutMin) : undefined }));
+    handle('v:prefs:set', (req) => v.setPrefs({ autoFill: req && 'autoFill' in req ? !!req.autoFill : undefined, logoutMin: req && 'logoutMin' in req ? Number(req.logoutMin) : undefined, keepGoogle: req && 'keepGoogle' in req ? !!req.keepGoogle : undefined }));
     handle('v:logout-now', (host) => this.logoutSite(String(host || '')));
     // 보관함 목록에서 [열고 로그인](0.8.1): 새 탭으로 열고, 로그인 화면이 뜨면 채우고 로그인 단추를 누른다
     handle('v:pw:login', async (id) => {
@@ -688,6 +690,11 @@ function hostOf(url) {
   }
 }
 // 사이트 묶음 키: www. 를 뗀 호스트
+// 구글 계정 로그인이 걸리는 곳(accounts·mail·drive 등 google.com 아래)
+function isGoogleHost(host) {
+  const h = String(host || '').toLowerCase().replace(/^www\./, '');
+  return h === 'google.com' || h.endsWith('.google.com');
+}
 function siteKey(url) {
   return hostOf(url).replace(/^www\./, '');
 }
@@ -753,4 +760,4 @@ function stamp() {
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 }
 
-module.exports = { VaultUi, BAR_HEIGHT, hostMatches, siteKey, clearSiteLogin };
+module.exports = { VaultUi, BAR_HEIGHT, hostMatches, siteKey, clearSiteLogin, isGoogleHost };
