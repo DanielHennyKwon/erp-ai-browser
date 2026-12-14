@@ -7,12 +7,12 @@ const { readErpSession } = require('./erp-session');
 const { GRID_READ } = require('./agent');
 const { maskRrn } = require('./erp-guide');
 
-const CLIENT = 'erp-ai-browser/0.7.0';
+const CLIENT = 'erp-ai-browser/0.9.2';
 
 // 탭의 글을 읽는다. 사용자가 사이드패널에서 버튼을 누를 때만 불린다.
 // rootSelector가 있으면 그 부분만 읽는다(ERP는 메뉴를 빼고 본문 '#root .main'만).
 // 캔버스로 그린 표(세무 프로그램)는 읽을 수 있으면 줄을 붙이고, 못 읽으면 "표 글 없음"이라고 적는다.
-// 주민등록번호는 뒤 7자리를 가린 뒤 돌려준다(AI로 보내는 글).
+// 주민·외국인등록번호 뒤 7자리와 카드번호 가운데를 가린 뒤 돌려준다(AI로 보내는 글).
 async function readPageText(webContents, maxChars, rootSelector) {
   const max = Number(maxChars) || 20000;
   const script = `(() => {
@@ -83,7 +83,8 @@ async function askAI(config, request, erpWebContents, companyId) {
     if (!res.ok) {
       return { ok: false, message: errorMessage(res.status, data), code: data.code || null, quota: normQuota(data.quota), sent };
     }
-    return { ok: true, answer: String(data.answer || ''), quota: normQuota(data.quota), sent };
+    // route: 이 답을 처리한 곳(국내 Bedrock 서울 / 국외 Anthropic 미국), 서버가 알려 줌
+    return { ok: true, answer: String(data.answer || ''), quota: normQuota(data.quota), route: normRoute(data.route), sent };
   } catch (err) {
     const aborted = err && err.name === 'AbortError';
     return { ok: false, message: aborted ? 'AI 서버가 60초 안에 답하지 않았습니다.' : `연결 실패: ${err.message || err}`, sent };
@@ -97,6 +98,11 @@ function normQuota(q) {
   if (!q || typeof q !== 'object') return null;
   const n = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
   return { show: !!q.show, limit: n(q.limit), used: n(q.used), remaining: n(q.remaining), month: String(q.month || '').slice(0, 7), over: !!q.over };
+}
+
+function normRoute(r) {
+  if (!r || typeof r !== 'object') return null;
+  return { overseas: !!r.overseas, where: String(r.where || '').slice(0, 80) };
 }
 
 // 남은 사용량만 묻는다(AI를 부르지 않음, 기록도 남지 않음)

@@ -426,7 +426,11 @@ function openChatGptWindow(url) {
 async function askVia(request) {
   const erp = tabs.erp();
   if (usingChatGpt()) {
-    const pr = buildPrompt(request);
+    // 법률검토(2026-12-15): ChatGPT 개인 구독(소비자 약관)으로는 회사 ERP 자료를 보내지 않는다. ERP 화면이 든 요청은 막는다
+    if (request && (request.tabKind === 'erp' || request.erpPage)) {
+      return { ok: false, message: 'ERP 화면은 내 ChatGPT 구독으로 보내지 않아요. AI 고르기에서 ERP의 Claude로 바꿔 주세요.', via: 'chatgpt' };
+    }
+    const pr = buildPrompt({ ...request, question: EG.maskRrn(request.question || ''), page: request.page ? { ...request.page, text: EG.maskRrn(request.page.text || '') } : request.page });
     if (!pr.ok) return { ok: false, message: pr.message };
     const out = await chatgpt.ask({ instructions: pr.instructions, input: pr.input });
     if (out && out.code === 'chatgpt_login') sendChatGpt();

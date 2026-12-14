@@ -98,8 +98,12 @@ ${rulesText(ids)}
 }
 
 // 주민등록번호(외국인등록번호) 뒤 7자리를 가린다. AI로 보내는 화면 글에만 쓴다.
+// AI로 보내기 전에 이 PC에서 가린다(법률검토 2026-12-15): 주민·외국인등록번호 뒤 7자리, 카드번호 가운데 8자리.
+// 이름·전화·이메일·계좌번호는 ERP 서버(서울)가 가명 코드로 바꿔 보내고 답에서 되돌린다(smb-tax-erp _shared/ai-guard.ts).
 function maskRrn(text) {
-  return String(text || '').replace(/(?<!\d)(\d{2}[01]\d[0-3]\d)\s?-\s?([1-8])\d{6}(?!\d)/g, '$1-*******');
+  return String(text || '')
+    .replace(/(?<!\d)(\d{2}[01]\d[0-3]\d)\s?-\s?([1-8])\d{6}(?!\d)/g, '$1-*******')
+    .replace(/(?<![\d-])(\d{4})([- ]?)\d{4}\2\d{4}\2(\d{3,4})(?![\d-])/g, '$1$2****$2****$2$3');
 }
 
 module.exports = { RULES, SCREENS, KINDS, screenKind, screenName, explainHint, reconcileQuestion, rulesText, maskRrn };
