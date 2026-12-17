@@ -1347,6 +1347,15 @@ if (!app.requestSingleInstanceLock()) {
       setTimeout(async () => {
         const out = { modules: mods, erpTab: !!(tabs && tabs.erp()), tabs: tabs ? Array.from(tabs.tabs.values()).map((t) => t.kind) : [], erpWatcher: !!erpWatcher, guard: guard ? guard.state() : null, profile: profileState() };
         if (process.env.ERPAI_SMOKE === 'local') { out.confirm = await confirmLocal(); out.profileAfter = profileState(); out.tasks = !!tasksBook(); out.vault = vault.status(); }
+        if (process.env.ERPAI_SMOKE_DOC) {
+          const f = process.env.ERPAI_SMOKE_DOC;
+          const r = await DOCS.analyze(path.basename(f), fs.readFileSync(f));
+          out.doc = r.ok ? { meta: r.metaText, tables: r.tables.length } : r.message;
+          // 셸 화면에서 끌어다 놓기와 같은 길(readDocs)로 한 번
+          const b64 = fs.readFileSync(f).toString('base64');
+          out.docUi = await shellView.webContents.executeJavaScript(`(async () => { const bin = atob(${JSON.stringify(b64)}); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); await readDocs([new File([u], ${JSON.stringify(path.basename(f))})]); const c = document.querySelector('.msg.doc'); return c ? { head: c.querySelector('.doc-head').textContent, rows: c.querySelectorAll('tr').length, label: c.querySelector('.local-label').textContent } : document.getElementById('log').innerText.slice(-300); })()`).catch((err) => String(err));
+          out.helpUi = await shellView.webContents.executeJavaScript(`(async () => { await showHometaxHelp(); const c = document.querySelector('.msg.help'); return c ? { tabs: c.querySelectorAll('.help-tabs button').length, text: c.innerText.slice(0, 200) } : null; })()`).catch((err) => String(err));
+        }
         out.shellErrors = smokeErrors;
         out.shellCheck = await shellView.webContents.executeJavaScript("({ noErp: document.body.classList.contains('no-erp'), logoutHidden: getComputedStyle(document.getElementById('logout')).display === 'none', who: document.getElementById('erp-who').textContent, modBtn: !!document.getElementById('modules-btn') })").catch((err) => String(err));
         out.gate = await askVia({ module: 'docs', mode: 'summarize', page: { title: 't', text: 'x' } });
