@@ -11,7 +11,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const CATALOG = [
-  { id: 'core', name: '코어', always: true, restart: false, desc: '탭·2분할, AI 옆 창, 북마크·비밀번호 보관함, 자리 비움·공유 PC 보호, 지시함·루틴, 문서 끌어다 넣기' },
+  { id: 'core', name: '코어', always: true, restart: false, desc: '탭·2분할(ERP를 켰을 때), AI 옆 창, 북마크·비밀번호 보관함, 자리 비움·공유 PC 보호, 지시함·루틴, 문서 끌어다 넣기' },
   { id: 'erp', name: 'ERP·회계', always: false, restart: true, def: true, desc: 'ERP 고정 탭과 로그인, ERP 화면 설명·웹↔ERP 비교·연결 점검, 양도·상속·증여 통합 메뉴, 회사별 AI 사용량' },
   { id: 'docs', name: '일반 업무', always: false, restart: false, def: true, desc: '엑셀·워드·PDF·글 파일을 AI 옆 창에 끌어다 놓으면 요약과 표를 만들어요(이 PC 안에서)' },
   { id: 'tax', name: '세무 실무', always: false, restart: false, def: true, desc: '홈택스 세목별(양도·상속·증여·부가·종소·법인) 신고 절차 도움말. 로그인·제출·납부는 안내만' },

@@ -314,12 +314,13 @@ window.showHometaxHelp = async function showHometaxHelp(startId) {
     renderMarkdown(body, h.markdown);
     // [확인 필요] 표시는 눈에 띄게
     for (const node of body.querySelectorAll('li, p, td, h3, h4')) {
-      if (node.textContent.includes('[확인 필요]')) node.classList.add('has-check');
+      if (/\[[^\]]*확인 필요[^\]]*\]|확인 필요/.test(node.textContent)) node.classList.add('has-check');
     }
   };
   for (const it of r.items) {
     const b = document.createElement('button');
     b.textContent = it.name;
+    if (it.checks) b.title = `확인 필요 표시 ${it.checks}개`;
     b.dataset.id = it.id;
     b.addEventListener('click', () => draw(it.id));
     tabsRow.appendChild(b);

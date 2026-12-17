@@ -1356,6 +1356,16 @@ if (!app.requestSingleInstanceLock()) {
           out.docUi = await shellView.webContents.executeJavaScript(`(async () => { const bin = atob(${JSON.stringify(b64)}); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); await readDocs([new File([u], ${JSON.stringify(path.basename(f))})]); const c = document.querySelector('.msg.doc'); return c ? { head: c.querySelector('.doc-head').textContent, rows: c.querySelectorAll('tr').length, label: c.querySelector('.local-label').textContent } : document.getElementById('log').innerText.slice(-300); })()`).catch((err) => String(err));
           out.helpUi = await shellView.webContents.executeJavaScript(`(async () => { await showHometaxHelp(); const c = document.querySelector('.msg.help'); return c ? { tabs: c.querySelectorAll('.help-tabs button').length, text: c.innerText.slice(0, 200) } : null; })()`).catch((err) => String(err));
         }
+        if (process.env.ERPAI_SMOKE_SHOT) {
+          for (const step of ['doc', 'help', 'modules']) {
+            if (step === 'help') await shellView.webContents.executeJavaScript("(() => { const c = document.querySelector('.msg.help'); if (c) c.scrollIntoView(); })()").catch(() => {});
+            if (step === 'doc') await shellView.webContents.executeJavaScript("(() => { const c = document.querySelector('.msg.doc'); if (c) c.scrollIntoView(); })()").catch(() => {});
+            if (step === 'modules') await shellView.webContents.executeJavaScript("showPane('modules')").catch(() => {});
+            await new Promise((r) => setTimeout(r, 600));
+            const img = await shellView.webContents.capturePage();
+            fs.writeFileSync(`${process.env.ERPAI_SMOKE_SHOT}-${step}.png`, img.toPNG());
+          }
+        }
         out.shellErrors = smokeErrors;
         out.shellCheck = await shellView.webContents.executeJavaScript("({ noErp: document.body.classList.contains('no-erp'), logoutHidden: getComputedStyle(document.getElementById('logout')).display === 'none', who: document.getElementById('erp-who').textContent, modBtn: !!document.getElementById('modules-btn') })").catch((err) => String(err));
         out.gate = await askVia({ module: 'docs', mode: 'summarize', page: { title: 't', text: 'x' } });
