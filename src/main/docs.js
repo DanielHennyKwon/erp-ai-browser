@@ -467,6 +467,67 @@ const BALANCE_RE = /잔액|기말|누계|잔고|balance/i; // 더하면 뜻이 �
 const pretty = (v) => (/^-?\d{4,}$/.test(String(v)) && !/^(19|20)\d{2}$/.test(String(v)) ? Number(v).toLocaleString('ko-KR') : v);
 const mdCell = (v) => String(v == null ? '' : v).replace(/\|/g, '/').replace(/\s*\n\s*/g, ' ').slice(0, 60);
 
+// ---------- 통장 내역 점검 (1.0.1, 2026-12-18 사용자 요청: 쉬운 입력의 대가로 생기는 중복·잔액 불일치를 먼저 잡기) ----------
+// 입금·출금(맡기신·찾으신) 칸이 있는 표를 통장 내역으로 본다. 같은 줄 두 번, 잔액 흐름(앞 잔액 + 입금 − 출금)이 끊긴 곳, 외화 통화를 찾는다.
+const BK_COL = {
+  date: /일자|일시|날짜|거래일|date/i,
+  desc: /적요|내용|기재|받는분|보낸분|메모|거래처|description|memo/i,
+  in: /입금|맡기신|deposit|credit/i,
+  out: /출금|찾으신|지급|withdraw|debit/i,
+  bal: /잔액|잔고|거래후|balance/i,
+  cur: /통화|currency/i,
+};
+const bkNum = (v) => { const s = String(v == null ? '' : v).replace(/[,\s원₩$]/g, ''); return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : 0; };
+function bankCheck(t) {
+  const [head, ...body] = (t && t.rows) || [];
+  if (!head || body.length < 1) return null;
+  const h = head.map((x) => String(x || '').replace(/\s/g, ''));
+  const col = {};
+  for (const [k, re] of Object.entries(BK_COL)) col[k] = h.findIndex((c, i) => re.test(c) && !Object.values(col).includes(i) && !(k !== 'bal' && BK_COL.bal.test(c)));
+  if (col.in < 0 || col.out < 0) return null;
+  const rows = body.map((r, i) => ({ n: i + 2, date: col.date >= 0 ? String(r[col.date] || '').trim() : '', desc: col.desc >= 0 ? String(r[col.desc] || '').trim() : '', in: bkNum(r[col.in]), out: bkNum(r[col.out]), bal: col.bal >= 0 && String(r[col.bal] || '').trim() !== '' ? bkNum(r[col.bal]) : null, cur: col.cur >= 0 ? String(r[col.cur] || '').trim().toUpperCase() : '' })).filter((r) => r.in || r.out);
+  if (!rows.length) return null;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const seen = new Map(), dups = [];
+  for (const r of rows) {
+    const k = [r.date, r.in, r.out, r.desc, r.bal == null ? '' : r.bal].join('|'); // 잔액 칸이 있으면 잔액까지 같아야 같은 줄(같은 날 같은 금액 두 번은 정상일 수 있음)
+    if (seen.has(k)) dups.push({ row: r, first: seen.get(k) }); else seen.set(k, r);
+  }
+  // 잔액 흐름: 위에서 아래로 오래된 순(asc)인지 최근 순(desc)인지 맞는 쪽을 고름
+  let order = null, breaks = [];
+  const wb = rows.filter((r) => r.bal != null);
+  if (wb.length >= 2) {
+    const chk = (asc) => { const out = []; for (let i = 1; i < wb.length; i++) { const [p, c] = asc ? [wb[i - 1], wb[i]] : [wb[i], wb[i - 1]]; const want = r2(p.bal + c.in - c.out); if (Math.abs(want - c.bal) >= 0.01) out.push({ row: c, want, got: c.bal }); } return out; };
+    const a = chk(true), d = chk(false);
+    order = a.length <= d.length ? 'asc' : 'desc';
+    breaks = order === 'asc' ? a : d;
+  }
+  const lastRow = wb.length ? (order === 'desc' ? wb[0] : wb[wb.length - 1]) : null;
+  const curs = [...new Set(rows.map((r) => r.cur).filter((c) => c && !/^(KRW|원|₩|WON)$/.test(c)))];
+  return {
+    count: rows.length,
+    inN: rows.filter((r) => r.in).length, inSum: r2(rows.reduce((s, r) => s + r.in, 0)),
+    outN: rows.filter((r) => r.out).length, outSum: r2(rows.reduce((s, r) => s + r.out, 0)),
+    last: lastRow ? { bal: lastRow.bal, date: lastRow.date } : null,
+    order, dups, breaks, curs,
+  };
+}
+function bankCheckMd(b, name) {
+  const out = ['', `**통장 내역 점검** · ${mdCell(name)}`];
+  out.push(`- 입금 ${b.inN}건 ${won(b.inSum)} · 출금 ${b.outN}건 ${won(b.outSum)}${b.last ? ` · 마지막 잔액 ${won(b.last.bal)}${b.last.date ? ` (${mdCell(b.last.date)})` : ''}` : ''}`);
+  if (b.dups.length) {
+    out.push(b.last ? `- **같은 줄이 두 번** ${b.dups.length}건 (잔액까지 같음): 같은 거래를 두 번 받은 파일일 수 있어요. ERP에 올리기 전에 확인하세요.` : `- **같아 보이는 줄** ${b.dups.length}건 (날짜·금액·적요가 같음): 같은 날 같은 금액을 두 번 주고받은 것인지, 파일에 두 번 들어간 것인지 확인하세요.`);
+    for (const d of b.dups.slice(0, 5)) out.push(`  - ${d.row.n}번째 줄 = ${d.first.n}번째 줄: ${mdCell(d.row.date)} ${d.row.in ? '입금 ' + won(d.row.in) : '출금 ' + won(d.row.out)} ${mdCell(d.row.desc)}`);
+  }
+  if (b.breaks.length) {
+    out.push(`- **잔액 흐름이 끊긴 곳** ${b.breaks.length}군데 (앞 잔액 + 입금 − 출금 ≠ 이 줄 잔액): 빠진 줄이나 겹친 줄이 있을 수 있어요.`);
+    for (const x of b.breaks.slice(0, 5)) out.push(`  - ${x.row.n}번째 줄 ${mdCell(x.row.date)}: 계산 ${won(x.want)}, 통장 ${won(x.got)}, 차이 ${won(x.got - x.want)}`);
+  } else if (b.order) out.push('- 잔액 흐름: 모든 줄이 앞 잔액 + 입금 − 출금과 맞아요 ✓');
+  if (b.curs.length) out.push(`- **외화**: ${b.curs.map(mdCell).join(', ')} 통장이 섞여 있어요. ERP 쉬운 화면 '돈 기록'에서 통화를 골라 외화 금액과 환율로 적어요.`);
+  out.push('- ERP 쉬운 화면에 이미 적은 돈과 같은 줄은 ERP에 통장을 올릴 때 경고 전표로 따로 두고 확인받아요.');
+  return out;
+}
+
 function buildSummary(r) {
   const lines = linesOf(r.text);
   const out = [];
@@ -520,6 +581,8 @@ function buildSummary(r) {
     }
   }
 
+  for (const t of r.tables.slice(0, 3)) { const b = bankCheck(t); if (b) out.push(...bankCheckMd(b, t.name)); }
+
   if (r.tables.length) {
     out.push('', `**표 ${r.tables.length}개**`);
     for (const t of r.tables.slice(0, 3)) {
@@ -570,4 +633,4 @@ function textForAi(r, max = 20000) {
   return String(r.text || '').slice(0, max);
 }
 
-module.exports = { analyze, publicResult, textForAi, kindOf, readXlsx, readDocx, readText, decodeText, parseDelimited, shapeTable, linesFromItems, tablesFromLines, tableStats, buildSummary };
+module.exports = { analyze, publicResult, textForAi, kindOf, readXlsx, readDocx, readText, decodeText, parseDelimited, shapeTable, linesFromItems, tablesFromLines, tableStats, buildSummary, bankCheck };

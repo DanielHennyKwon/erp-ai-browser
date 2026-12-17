@@ -311,7 +311,8 @@ function buildQuestion({ goal, history, tabKind, stepNo, note, site, guide, clos
 - 화면에 마감·확정(잠김) 표시가 있으면 입력·저장하지 말고 ask로 사용자에게 물으세요.
 - 홈택스·위택스에서 신고서 제출, 납부·결제, 전자서명·인증서 로그인, 동의 체크는 사용자가 직접 합니다. 그 단계에 오면 ask로 넘기세요.
 - 캔버스 표처럼 화면 글에 숫자가 없으면 숫자를 지어내지 마세요.
-- 목표를 이뤘거나 더 할 수 없으면 done으로 끝내고, 찾은 내용을 answer에 한국어로 짧게 정리하세요.
+${tabKind === 'erp' ? `- ERP '돈 기록'에서 돈의 갈래·항목·거래처는 목표나 화면에 분명할 때만 고르세요. 아니면 '모르겠어요'를 골라 나중에 정하게 두고, 화면의 '이럴 가능성' 짐작을 확정하지 마세요. 금액은 숫자만 넣으면 쉼표가 붙어요. '같은 돈' 확인 창은 ask로 넘기세요.
+` : ''}- 목표를 이뤘거나 더 할 수 없으면 done으로 끝내고, 찾은 내용을 answer에 한국어로 짧게 정리하세요.
 - 같은 동작을 되풀이하며 진전이 없으면 done으로 멈추고 이유를 적으세요.
 답은 아래 JSON 하나만, \`\`\`json 블록으로:
 {"thought":"지금 화면에서 본 것과 이 단계를 고른 이유(한두 줄)","action":{"type":"click|type|select|enter|scroll|navigate|back|wait|done|ask","id":번호,"text":"입력할 글","enter":false,"option":"고를 보기","direction":"down|up","url":"https://...","answer":"done일 때 결과","question":"ask일 때 사용자에게 물을 것"},"label":"이 단계를 사람에게 보여 줄 짧은 설명"}
