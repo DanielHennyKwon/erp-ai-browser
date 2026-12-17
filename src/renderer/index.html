@@ -175,14 +175,16 @@
           <details class="set-help">
             <summary>처음 설치 도우미 (무료 단계부터)</summary>
             <ol class="set-steps">
-              <li><b>DB 만들기</b>: Supabase에서 새 프로젝트, 지역은 Northeast Asia (Seoul). <button type="button" class="link" data-site="supabase">Supabase 열기</button></li>
-              <li><b>설치 SQL</b>: ERP 저장소의 supabase/install/install.sql을 SQL Editor에 붙여 넣고 실행. 맨 끝에 나오는 설치 코드를 적어 두세요. <button type="button" class="link" data-site="github">ERP 저장소 열기</button></li>
-              <li><b>화면 배포</b>: Vercel(또는 Cloudflare Pages)에서 ERP 저장소를 가져오고 환경 변수 ERP_SUPABASE_URL, ERP_SUPABASE_KEY(공개 키), ERP_SELF_HOSTED=1, 빌드 명령 node scripts/make-config.mjs. <button type="button" class="link" data-site="vercel">Vercel 열기</button> <button type="button" class="link" data-site="cloudflare">Cloudflare 열기</button></li>
-              <li><b>인증 주소</b>: Supabase Authentication > URL Configuration의 Site URL을 3의 ERP 주소로.</li>
+              <li><b>DB 만들기</b>: Supabase에서 새 프로젝트(지역 Northeast Asia (Seoul)). 프로젝트 주소와 공개 키(sb_publishable_…)를 위 칸에 넣어 두세요. <button type="button" class="link" data-site="supabase">Supabase 열기</button></li>
+              <li><b>설치 묶음 고르기</b>: 운영사에서 받은 ERP 설치 묶음 파일(.erpbundle). 운영사 서명과 파일 지문을 이 PC에서 검사해요. <button type="button" id="bdl-pick">묶음 파일 고르기</button> <span id="bdl-info" class="rt-hint"></span></li>
+              <li><b>DB에 설치</b>: 빈 프로젝트에 설치 SQL을 한 번. <button type="button" id="bdl-unpack" disabled>폴더로 풀기</button>(install.sql을 SQL Editor에 붙여 넣기) 또는 Supabase 개인 토큰으로 바로: <input id="bdl-sbtoken" type="password" maxlength="200" placeholder="sbp_… (한 번만 쓰고 저장 안 함)" autocomplete="off" /> <button type="button" id="bdl-sql" disabled>설치 SQL 실행</button> 맨 끝 설치 코드를 적어 두세요.</li>
+              <li><b>화면 배포</b>: 풀어 둔 site 폴더를 회사 Vercel·Cloudflare Pages에 그대로 올리거나(빌드 명령 없음), Vercel 토큰으로 바로: <input id="bdl-project" maxlength="99" placeholder="프로젝트 이름 (예: uri-erp)" /> <input id="bdl-vtoken" type="password" maxlength="200" placeholder="Vercel 토큰 (한 번만 쓰고 저장 안 함)" autocomplete="off" /> <button type="button" id="bdl-deploy" disabled>Vercel에 올리기</button> <button type="button" class="link" data-site="vercel">Vercel 열기</button></li>
+              <li><b>인증 주소</b>: Supabase Authentication > URL Configuration의 Site URL을 ERP 주소로.</li>
               <li><b>처음 관리자</b>: ERP에서 가입 → 로그인 → '이 ERP 관리자 되기'에 설치 코드.</li>
-              <li><b>여기에 등록</b>: 위 칸에 ERP 주소·Supabase 주소·공개 키를 넣고 [연결 시험] → [저장하고 쓰기].</li>
+              <li><b>여기에 등록</b>: 위 칸의 ERP 주소를 확인하고 [연결 시험] → [저장하고 쓰기].</li>
             </ol>
-            <p class="rt-hint">서비스(비밀) 키와 DB 비밀번호는 어디에도 넣지 마세요. 무료 단계는 용량·멈춤 조건이 있고, 백업은 회사 몫이에요.</p>
+            <div id="bdl-msg" class="set-msg"></div>
+            <p class="rt-hint">서비스(비밀) 키와 DB 비밀번호는 어디에도 넣지 마세요. 토큰은 이 버튼 한 번에만 쓰고 저장하지 않아요(다 쓰면 Vercel·Supabase에서 지워도 돼요). 무료 단계는 용량·멈춤 조건이 있고, 백업은 회사 몫이에요.</p>
           </details>
         </details>
         <!-- 내 AI(2.0): 회사가 계약한 AI 회사와 API 키, 이 PC에서 바로 -->

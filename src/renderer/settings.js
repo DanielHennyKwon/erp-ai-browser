@@ -104,6 +104,51 @@ $('conn-save').addEventListener('click', async () => {
 $('conn-new').addEventListener('click', () => fillConn(null));
 for (const b of document.querySelectorAll('#conn-sec [data-site]')) b.addEventListener('click', () => api.connOpenSite(b.dataset.site));
 
+// ---------- 설치 묶음 파일 ----------
+// 토큰 칸은 버튼을 누르면 바로 비운다(이 화면에도 남기지 않음)
+function bundleReq(extra) {
+  const f = connForm();
+  return { name: f.name, supabaseUrl: f.supabaseUrl, publishableKey: f.publishableKey, erpUrl: f.erpUrl, ...extra };
+}
+function bundleReady(on) {
+  for (const id of ['bdl-unpack', 'bdl-sql', 'bdl-deploy']) $(id).disabled = !on;
+}
+$('bdl-pick').addEventListener('click', async () => {
+  setMsg('bdl-msg', '묶음을 검사하는 중…');
+  const r = await api.bundlePick();
+  if (!r.ok) {
+    bundleReady(false);
+    $('bdl-info').textContent = '';
+    return setMsg('bdl-msg', r.message || '', r.message ? 'bad' : '');
+  }
+  bundleReady(true);
+  $('bdl-info').textContent = `ERP ${r.version} · DB ${r.schema} · 파일 ${r.files}개 · 운영사 서명 ${r.keyId} 확인됨`;
+  setMsg('bdl-msg', '운영사 서명과 모든 파일 지문이 맞아요.', 'good');
+});
+$('bdl-unpack').addEventListener('click', async () => {
+  const r = await api.bundleUnpack(bundleReq());
+  setMsg('bdl-msg', r.ok ? `풀었어요: ${r.dir} (site 폴더는 회사 설정을 넣었어요)` : r.message, r.ok ? 'good' : 'bad');
+});
+$('bdl-sql').addEventListener('click', async () => {
+  const token = $('bdl-sbtoken').value;
+  $('bdl-sbtoken').value = '';
+  if (!confirm('회사 Supabase(위 칸 주소)의 빈 프로젝트에 ERP 설치 SQL을 실행할까요? 이미 설치된 DB면 하지 않아요.')) return;
+  setMsg('bdl-msg', '설치 SQL을 실행하는 중…');
+  const r = await api.bundleSql(bundleReq({ token }));
+  setMsg('bdl-msg', r.ok ? `DB에 설치했어요.${r.code ? ` 설치 코드: ${r.code} (처음 관리자 만들 때 한 번, 적어 두세요)` : ' 설치 코드는 Supabase SQL Editor에서 확인해 주세요.'}` : r.message, r.ok ? 'good' : 'bad');
+});
+$('bdl-deploy').addEventListener('click', async () => {
+  const token = $('bdl-vtoken').value;
+  $('bdl-vtoken').value = '';
+  const project = $('bdl-project').value.trim();
+  if (!confirm(`회사 Vercel의 '${project}' 프로젝트에 ERP 화면을 올릴까요? 같은 이름이 있으면 그 프로젝트에 새 버전으로 올라가요.`)) return;
+  setMsg('bdl-msg', 'Vercel에 올리는 중…');
+  const r = await api.bundleDeploy(bundleReq({ token, project }));
+  if (!r.ok) return setMsg('bdl-msg', r.message, 'bad');
+  if (r.url && !$('conn-erp').value) $('conn-erp').value = r.url;
+  setMsg('bdl-msg', `올렸어요${r.url ? `: ${r.url}` : ''}. 위 칸 ERP 주소를 확인하고 [연결 시험]을 눌러 주세요.`, 'good');
+});
+
 // ---------- 내 AI ----------
 function curProvider() {
   return $('aik-provider').value;

@@ -1,7 +1,15 @@
 {
-  "erpExtraHostSuffixes": [".supabase.co"],
-  "erpLoginHosts": ["kauth.kakao.com", "accounts.kakao.com", "nid.naver.com", "accounts.google.com"],
+  "erpExtraHostSuffixes": [
+    ".supabase.co"
+  ],
+  "erpLoginHosts": [
+    "kauth.kakao.com",
+    "accounts.kakao.com",
+    "nid.naver.com",
+    "accounts.google.com"
+  ],
   "searchUrl": "https://www.google.com/search?q=",
   "maxPageChars": 20000,
-  "allowChatGpt": false
+  "allowChatGpt": false,
+  "bundleKeys": []
 }

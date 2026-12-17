@@ -38,6 +38,7 @@ const AD = require('./ai-direct'); // 내 AI(2.0): 회사 키로 이 PC에서 AI
 const { AiKeyBook } = require('./ai-keys');
 const { pseudonymizeRequest } = require('./pseudo');
 const LS = require('./ledger-safe'); // 장부 금고 2층(2.0): 회사 DB 변경 사슬을 대표 PC에 암호화 사본으로
+const BUNDLE = require('./bundle'); // 설치 묶음 파일(2.0): 운영사 서명 검사·회사 설정 넣어 풀기·회사 Vercel/Supabase에 올리기
 const OC = require('./offline-copy'); // 끊겨도 PC에서 쓰기(2.0): ERP 화면 사본을 이 PC에 잠가 둠·장부 금고에서 다시 열기
 const ES = require('./erp-session');
 const os = require('node:os');
@@ -630,6 +631,30 @@ async function safeBackup(reason) {
     safeBusy = false;
     sendToShell('safe', safeState());
   }
+}
+
+// ---------- 설치 묶음 파일(2.0) ----------
+let bundleLoaded = null;
+// 운영사 서명 공개 키: 앱과 함께 오는 config.json에서만(사용자 설정 파일로는 못 바꿈). 개발 중엔 환경 변수로 시험 키
+function bundleKeys() {
+  let base = [];
+  try {
+    base = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'config.json'), 'utf8')).bundleKeys || [];
+  } catch {
+    base = [];
+  }
+  const dev = !app.isPackaged && process.env.ERPAI_BUNDLE_DEV_KEYS ? process.env.ERPAI_BUNDLE_DEV_KEYS.split(',') : [];
+  return [...base, ...dev].filter((k) => typeof k === 'string' && k.length < 100);
+}
+// 묶음을 풀 회사: 화면에서 넣은 Supabase 주소·공개 키(서비스 키 거절). ERP 주소는 아직 없을 수 있음
+function bundleTarget(req) {
+  const sb = String(req?.supabaseUrl || '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[a-z0-9.-]+$/i.test(sb)) return { ok: false, message: '먼저 회사 Supabase 주소(https://…supabase.co)를 넣어 주세요.' };
+  const kind = CONN.classifyKey(req?.publishableKey);
+  if (kind === 'secret' || kind === 'service') return { ok: false, message: '서비스(비밀) 키는 넣지 마세요. 공개 키(sb_publishable_…)를 넣어 주세요.' };
+  if (kind !== 'publishable' && kind !== 'anon') return { ok: false, message: 'Supabase 공개 키(sb_publishable_…)를 넣어 주세요.' };
+  const erp = String(req?.erpUrl || '').trim();
+  return { ok: true, value: { name: String(req?.name || '').slice(0, 40), supabaseUrl: sb, publishableKey: String(req.publishableKey).trim(), erpUrl: /^https:\/\//.test(erp) ? erp : '', storageKey: 'smb-tax-erp-auth' } };
 }
 
 // ---------- 끊겨도 PC에서 쓰기(2.0) ----------
@@ -1304,9 +1329,59 @@ function setupIpc() {
     return { ok: true, connection: connPublic() };
   });
   // 처음 설치 도우미: 정해진 안내 사이트만 새 탭으로 연다(다른 주소는 받지 않음)
-  const SETUP_SITES = { supabase: 'https://supabase.com/dashboard/projects', vercel: 'https://vercel.com/new', github: 'https://github.com/DanielHennyKwon/smb-tax-erp', cloudflare: 'https://dash.cloudflare.com/?to=/:account/pages' };
+  const SETUP_SITES = { supabase: 'https://supabase.com/dashboard/projects', vercel: 'https://vercel.com/new', cloudflare: 'https://dash.cloudflare.com/?to=/:account/pages' };
   for (const id of AD.IDS) SETUP_SITES[`key-${id}`] = AD.PROVIDERS[id].console;
   on('conn:open-site', (k) => { const u = SETUP_SITES[String(k || '')]; if (u) tabs.createWebTab(u); });
+
+  // ---------- 설치 묶음 파일(2.0): 운영사가 서명한 ERP 묶음을 검사해 회사 설정을 넣고 회사 Vercel·Supabase에 ----------
+  handle('bundle:pick', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'ERP 설치 묶음 파일 고르기', filters: [{ name: 'ERP 설치 묶음', extensions: ['erpbundle'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false };
+    let text;
+    try {
+      if (fs.statSync(r.filePaths[0]).size > 90 * 1024 * 1024) return { ok: false, message: '묶음 파일이 너무 커요.' };
+      text = fs.readFileSync(r.filePaths[0], 'utf8');
+    } catch (err) {
+      return { ok: false, message: `파일을 읽지 못했어요: ${err.message || err}` };
+    }
+    const v = BUNDLE.verify(text, bundleKeys());
+    bundleLoaded = v.ok ? v : null;
+    return v.ok ? { ok: true, version: v.version, schema: v.schema, built: v.built, keyId: v.keyId, files: v.files.length } : v;
+  });
+  handle('bundle:unpack', (req) => {
+    if (!bundleLoaded) return { ok: false, message: '먼저 묶음 파일을 골라 주세요.' };
+    const c = bundleTarget(req);
+    if (!c.ok) return c;
+    const nice = String(c.value.name || 'ERP').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
+    const dir = path.join(app.getPath('documents'), 'ERP 설치 묶음', `${nice}-${bundleLoaded.version}`);
+    try {
+      const r = BUNDLE.unpack(bundleLoaded, c.value, dir, { siteUrl: c.value.erpUrl || '' });
+      shell.openPath(dir);
+      return r;
+    } catch (err) {
+      return { ok: false, message: `풀지 못했어요: ${err.message || err}` };
+    }
+  });
+  handle('bundle:deploy', async (req) => {
+    if (!bundleLoaded) return { ok: false, message: '먼저 묶음 파일을 골라 주세요.' };
+    const c = bundleTarget(req);
+    if (!c.ok) return c;
+    // 토큰은 이 요청 한 번만 쓰고 버린다(저장·기록 안 함)
+    return BUNDLE.deployVercel({ token: String(req?.token || ''), project: String(req?.project || ''), teamId: String(req?.teamId || ''), v: bundleLoaded, conn: c.value });
+  });
+  handle('bundle:sql', async (req) => {
+    if (!bundleLoaded) return { ok: false, message: '먼저 묶음 파일을 골라 주세요.' };
+    const c = bundleTarget(req);
+    if (!c.ok) return c;
+    // 이미 설치된 DB면 돌리지 않는다(처음 설치 전용)
+    try {
+      const r = await fetch(`${c.value.supabaseUrl}/rest/v1/rpc/instance_status`, { method: 'POST', headers: { apikey: c.value.publishableKey, 'Content-Type': 'application/json' }, body: '{}' });
+      if (r.ok) return { ok: false, message: '이 DB에는 이미 ERP가 설치돼 있어요. 업데이트는 업데이트 SQL로 해요.' };
+    } catch (err) {
+      return { ok: false, message: `회사 Supabase에 닿지 못했어요: ${err.message || err}` };
+    }
+    return BUNDLE.runInstallSql({ token: String(req?.token || ''), conn: c.value, v: bundleLoaded });
+  });
 
   // ---------- 내 AI(2.0): 회사가 계약한 AI 회사와 API 키 ----------
   handle('aikeys:get', () => aiKeysState());
