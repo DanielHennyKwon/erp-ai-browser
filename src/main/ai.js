@@ -1,13 +1,13 @@
 'use strict';
-// AI 연결부: 사이드패널 요청을 받아 ERP 서버 함수(ai-browser)로 보낸다.
-// 서버 함수가 ERP 로그인 토큰으로 사용자를 확인하고, 그 회사가 ERP에 연결해 둔 AI 계정으로 답한다.
-// AI 키는 이 PC에 두지 않는다. config.aiEndpoint가 비어 있으면 "연결 전" 상태로 답한다.
+// 회사 ERP 서버 함수(ai-browser)로 묻기. 2.0에서는 기본 길이 아니다(기본은 ai-direct.js: 회사 키로 이 PC에서 바로).
+// 옛 운영사 연결(옮기는 동안)이나, 회사가 자기 Supabase에 ai-browser 함수를 배포한 확장 설치에서 사용자가 고를 때만 쓴다.
+// config.aiEndpoint는 그 회사 연결의 함수 주소(connection.applyToConfig의 erpAiFunction)이고, 비어 있으면 "연결 전"으로 답한다.
 
 const { readErpSession } = require('./erp-session');
 const { GRID_READ } = require('./agent');
 const { maskRrn } = require('./erp-guide');
 
-const CLIENT = 'erp-ai-browser/1.0.1';
+const CLIENT = 'erp-ai-browser/2.0.0';
 
 // 탭의 글을 읽는다. 사용자가 사이드패널에서 버튼을 누를 때만 불린다.
 // rootSelector가 있으면 그 부분만 읽는다(ERP는 메뉴를 빼고 본문 '#root .main'만).

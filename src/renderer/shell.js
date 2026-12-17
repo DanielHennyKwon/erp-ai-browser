@@ -441,7 +441,9 @@ function showAnswer(el, answer, handoff, route) {
   // AI 기본법 제31조 제2항: AI가 만든 결과임을 답마다 표시(1.0)
   const lab = document.createElement('div');
   lab.className = 'ai-label';
-  lab.textContent = `AI 생성 (Claude) · 검토 전 참고 자료${route && route.where ? ` · 처리: ${route.where}` : ''}`;
+  // 2.0: 회사가 고른 AI 회사 이름과 처리 장소(회사 계약 키로 이 PC에서 바로 갔는지)
+  const who = route && route.provider ? ({ anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini' }[route.provider] || 'AI') : 'AI';
+  lab.textContent = `AI 생성 (${who}) · 검토 전 참고 자료${route && route.where ? ` · 처리: ${route.where}${route.via === 'direct' ? ' · 회사 키로 직접' : ''}` : ''}`;
   el.appendChild(lab);
 }
 

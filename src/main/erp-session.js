@@ -9,7 +9,14 @@
 //  - 운영자: profiles.is_operator = true. 회사 하나에 묶이지 않음.
 // 토큰은 메모리에서만 쓰고 파일에 남기지 않는다. 비밀번호는 다루지 않는다.
 
-const SESSION_KEYS = ['smb-tax-erp-auth'];
+// 2.0: 연결마다 로그인 저장 이름을 바꿀 수 있다(기본값은 smb-tax-erp와 같은 이름). configure()로 정한다.
+const DEFAULT_SESSION_KEYS = ['smb-tax-erp-auth'];
+let SESSION_KEYS = DEFAULT_SESSION_KEYS.slice();
+function configure({ sessionKeys } = {}) {
+  const keys = Array.isArray(sessionKeys) ? sessionKeys.filter((k) => /^[A-Za-z0-9_.-]{1,80}$/.test(String(k))) : [];
+  SESSION_KEYS = keys.length ? keys : DEFAULT_SESSION_KEYS.slice();
+  return SESSION_KEYS.slice();
+}
 const COMPANY_KEY = 'smbtax-curbiz';
 const FY_SELECT_ID = 'fySel'; // ERP 화면의 회계연도 고르기
 const ACTIVE = '이용중';
@@ -221,4 +228,4 @@ class ErpWatcher {
   }
 }
 
-module.exports = { ErpWatcher, readErpSession, fetchIdentity, pickCompany, describe, jwtSub, SESSION_KEYS, COMPANY_KEY };
+module.exports = { configure, ErpWatcher, readErpSession, fetchIdentity, pickCompany, describe, jwtSub, SESSION_KEYS, COMPANY_KEY };

@@ -65,6 +65,7 @@ async function renderModulesPane() {
     /* 지난 상태로 그림 */
   }
   renderProfileBox();
+  if (window.loadSettings) window.loadSettings(); // 내 ERP 연결·내 AI(2.0)
   const ul = $('mod-list');
   ul.textContent = '';
   for (const m of modList) {
@@ -98,6 +99,7 @@ function applyModulesSilently(st) {
     modList = st.modules;
     for (const m of st.modules) modState[m.id] = !!m.on;
   }
+  if (typeof st.erp === 'boolean') modState.erp = st.erp; // 2.0: 모듈이 켜져 있어도 회사 ERP를 연결하지 않았으면 ERP 없이
   if (st.profile) profile = st.profile;
 }
 window.renderModulesPane = renderModulesPane;
@@ -228,10 +230,11 @@ function renderDocCard(card, r, name) {
   copy.textContent = '요약 복사';
   copy.addEventListener('click', () => api.copy(r.markdown || ''));
   bar.appendChild(copy);
-  if (window.moduleOn('erp')) {
+  {
+    // 2.0: 회사가 넣은 AI 키가 있으면 ERP 없이도 쓴다(없으면 AI 문이 '내 AI에서 키를 넣어 주세요'로 알림)
     const more = document.createElement('button');
     more.textContent = '✦ AI로 더 자세히';
-    more.title = '이 문서의 글을 ERP 서버의 Claude로 보내 요약합니다(주민·카드번호는 이 PC에서 가림). 처음엔 생성형 AI 사용 안내를 보여 드려요.';
+    more.title = '이 문서의 글을 회사가 고른 AI(내 AI)로 이 PC에서 바로 보내 요약합니다. 주민·카드번호는 지우고 연락처·번호는 가명 코드로 바꿔 보내요. 처음엔 생성형 AI 사용 안내를 보여 드려요.';
     more.addEventListener('click', () => askDocAi(r));
     bar.appendChild(more);
   }

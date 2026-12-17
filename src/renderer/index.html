@@ -29,7 +29,7 @@
       <span id="ai-quota" class="quota erp-only" hidden title="이번 달 ERP AI 남은 사용량(회사별 한도). 회사가 연결한 내 AI 계정이나 운영자 계정으로 쓰면 보이지 않아요"></span>
       <button id="split-shrink" class="ghost erp-only" hidden title="왼쪽 ERP를 좁은 띠로 접어 오른쪽 웹을 넓게 봐요. 다시 누르거나 띠를 누르면 펴져요">◂ ERP 접기</button>
       <button id="split-btn" class="ghost erp-only" title="화면 2분할: 왼쪽 ERP, 오른쪽 일반 탭(웹만) (Ctrl+Shift+D). 탭을 창 밖으로 끌면 새 창으로 떼어 낼 수 있어요">◫ 2분할</button>
-      <button id="modules-btn" class="ghost" title="모듈 켜고 끄기(ERP·회계, 일반 업무, 세무 실무)와 이 PC 사용자 본인 확인">⚙ 모듈</button>
+      <button id="modules-btn" class="ghost" title="내 ERP 연결, 내 AI(회사 API 키), 모듈 켜고 끄기, 이 PC 사용자 본인 확인">⚙ 설정</button>
       <button id="toggle-sidebar" class="ai-toggle" title="AI 옆 창 (Ctrl+Shift+A)">✦ AI</button>
     </div>
     <!-- 북마크 줄(0.6.3, 0.6.6): 주소 줄 바로 아래 왼쪽 끝부터 오른쪽 끝까지 한 줄. 북마크·폴더는 여기 한 곳에만 -->
@@ -155,12 +155,56 @@
 
     <!-- 코어와 모듈(1.0) -->
     <section id="pane-modules" class="pane" hidden>
-      <div class="pane-head"><button id="mod-back" class="link">← 작업으로</button><b>⚙ 모듈</b></div>
+      <div class="pane-head"><button id="mod-back" class="link">← 작업으로</button><b>⚙ 설정</b></div>
       <div class="mod-body">
+        <!-- 내 ERP 연결(2.0): 회사 자기 ERP·DB. 운영사 주소는 앱에 없다 -->
+        <details id="conn-sec" class="rt-sec set-sec" open>
+          <summary>내 ERP 연결 <span id="conn-now" class="rt-count"></span></summary>
+          <p class="rt-hint">ERP와 자료(DB)는 우리 회사 것이에요. 우리 회사 Supabase(DB)와 Vercel 등(화면)에 설치한 ERP 주소를 넣어요. 운영사는 자료를 볼 수 없어요.</p>
+          <div id="conn-legacy" class="set-warn" hidden></div>
+          <ul id="conn-list" class="mod-list"></ul>
+          <div id="conn-form" class="rt-form">
+            <input id="conn-id" type="hidden" />
+            <input id="conn-name" maxlength="40" placeholder="이름 (예: 우리회사 ERP)" />
+            <input id="conn-erp" maxlength="300" placeholder="ERP 주소 (예: https://우리회사-erp.vercel.app)" />
+            <input id="conn-sb" maxlength="300" placeholder="Supabase 주소 (예: https://abcd1234.supabase.co)" />
+            <input id="conn-key" maxlength="400" placeholder="Supabase 공개 키 (sb_publishable_…)" autocomplete="off" spellcheck="false" />
+            <div class="rt-row"><button id="conn-test" type="button">연결 시험</button><button id="conn-save" type="button" class="primary">저장하고 쓰기</button><button id="conn-new" type="button" class="link">새로 넣기</button></div>
+            <div id="conn-msg" class="set-msg"></div>
+          </div>
+          <details class="set-help">
+            <summary>처음 설치 도우미 (무료 단계부터)</summary>
+            <ol class="set-steps">
+              <li><b>DB 만들기</b>: Supabase에서 새 프로젝트, 지역은 Northeast Asia (Seoul). <button type="button" class="link" data-site="supabase">Supabase 열기</button></li>
+              <li><b>설치 SQL</b>: ERP 저장소의 supabase/install/install.sql을 SQL Editor에 붙여 넣고 실행. 맨 끝에 나오는 설치 코드를 적어 두세요. <button type="button" class="link" data-site="github">ERP 저장소 열기</button></li>
+              <li><b>화면 배포</b>: Vercel(또는 Cloudflare Pages)에서 ERP 저장소를 가져오고 환경 변수 ERP_SUPABASE_URL, ERP_SUPABASE_KEY(공개 키), ERP_SELF_HOSTED=1, 빌드 명령 node scripts/make-config.mjs. <button type="button" class="link" data-site="vercel">Vercel 열기</button> <button type="button" class="link" data-site="cloudflare">Cloudflare 열기</button></li>
+              <li><b>인증 주소</b>: Supabase Authentication > URL Configuration의 Site URL을 3의 ERP 주소로.</li>
+              <li><b>처음 관리자</b>: ERP에서 가입 → 로그인 → '이 ERP 관리자 되기'에 설치 코드.</li>
+              <li><b>여기에 등록</b>: 위 칸에 ERP 주소·Supabase 주소·공개 키를 넣고 [연결 시험] → [저장하고 쓰기].</li>
+            </ol>
+            <p class="rt-hint">서비스(비밀) 키와 DB 비밀번호는 어디에도 넣지 마세요. 무료 단계는 용량·멈춤 조건이 있고, 백업은 회사 몫이에요.</p>
+          </details>
+        </details>
+        <!-- 내 AI(2.0): 회사가 계약한 AI 회사와 API 키, 이 PC에서 바로 -->
+        <details id="aik-sec" class="rt-sec set-sec" open>
+          <summary>내 AI <span id="aik-now" class="rt-count"></span></summary>
+          <p class="rt-hint">회사가 직접 계약한 AI 회사의 API 키로 이 PC에서 바로 물어요. 운영사 서버를 거치지 않고, 키는 이 PC에 암호화해 사람별로 둬요.</p>
+          <div id="aik-off" class="set-msg" hidden></div>
+          <div id="aik-body">
+            <label class="set-field">AI 회사 <select id="aik-provider"></select></label>
+            <div id="aik-has" class="set-msg"></div>
+            <input id="aik-key" type="password" maxlength="400" placeholder="API 키" autocomplete="off" spellcheck="false" />
+            <label class="set-field">모델 <select id="aik-model"><option value="">키 시험 뒤 골라요</option></select></label>
+            <label class="set-check"><input id="aik-ack" type="checkbox" /> <span id="aik-ack-text">이 AI 회사로 보내는 것은 회사의 개인정보 국외 이전이에요. 회사 개인정보처리방침에 알렸거나 알릴 거예요.</span></label>
+            <div class="rt-row"><button id="aik-test" type="button">키 시험</button><button id="aik-save" type="button" class="primary">저장하고 쓰기</button><button id="aik-clear" type="button" class="link danger">이 키 지우기</button><button id="aik-console" type="button" class="link">키 만들러 가기</button></div>
+            <label id="aik-erp-wrap" class="set-check" hidden><input id="aik-erp" type="checkbox" /> 회사 ERP 서버의 AI 함수로 묻기(옛 연결·확장 설치)</label>
+            <div id="aik-msg" class="set-msg"></div>
+          </div>
+        </details>
         <div id="mod-profile" class="mod-profile"></div>
         <p class="rt-hint">코어(탭·2분할·AI 옆 창·보관함·보호·지시함·문서 끌어다 넣기)는 늘 켜져 있어요. 업무별 기능은 모듈로 켜고 꺼요. 설정은 이 PC에만 저장돼요.</p>
         <ul id="mod-list" class="mod-list"></ul>
-        <p class="rt-hint">AI는 어느 모듈에서 쓰든 같은 확인을 거쳐요: 처음 쓸 때 생성형 AI 사용 안내, 회사의 국외 처리 동의(ERP AI 설정), 주민·카드번호 가리기.</p>
+        <p class="rt-hint">AI는 어느 모듈에서 쓰든 같은 확인을 거쳐요: 처음 쓸 때 생성형 AI 사용 안내(AI 회사마다), 이 PC에서 주민·카드번호 지우기와 연락처·번호 가명 처리.</p>
       </div>
     </section>
     <!-- 로그인 상태 보호 설정 -->
@@ -280,5 +324,6 @@
   <div id="toast" hidden></div>
   <script src="shell.js"></script>
   <script src="core-modules.js"></script>
+  <script src="settings.js"></script>
 </body>
 </html>
