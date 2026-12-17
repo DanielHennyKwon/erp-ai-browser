@@ -29,6 +29,9 @@ class TabManager {
     this.rightId = null;
     // 0.7.2: 2분할에서 왼쪽 ERP를 좁은 띠로 접기(누르면 다시 펴짐). ERP는 늘 왼쪽
     this.erpShrunk = false;
+    // 1.0: ERP·회계 모듈을 끄면 false. ERP 탭을 만들지 않고 ERP 주소는 막는다
+    this.erpEnabled = true;
+    this.onErpBlocked = null;
   }
 
   static get SPLIT_GAP() {
@@ -296,6 +299,11 @@ class TabManager {
       if (erp) {
         erp.view.webContents.loadURL(url).catch(() => {});
         this.activate(erp.id);
+        return;
+      }
+      // ERP·회계 모듈이 꺼져 있으면(1.0) ERP 주소는 일반 탭에서도 열지 않는다(ERP 로그인이 일반 탭 저장소에 섞이지 않게)
+      if (this.erpEnabled === false) {
+        if (this.onErpBlocked) this.onErpBlocked(url);
         return;
       }
     }

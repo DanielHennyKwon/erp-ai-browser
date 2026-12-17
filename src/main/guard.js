@@ -92,6 +92,17 @@ function effectivePolicy(policy, sharedPc, role) {
   };
 }
 
+// ERP·회계 모듈을 끄고 쓸 때(1.0): ERP 로그아웃·ERP 다시 로그인이 없으니
+// 자리 비움 'ERP 로그아웃'은 '화면 잠금'으로, 잠금 풀기 'ERP 다시 로그인'은 'Windows Hello'로 바꾼다.
+function noErpPolicy(policy) {
+  if (!policy) return policy;
+  return {
+    ...policy,
+    idleAction: policy.idleAction === 'logout_erp' ? 'lock' : policy.idleAction,
+    unlock: policy.unlock === 'erp_relogin' ? 'hello' : policy.unlock,
+  };
+}
+
 // 자리 비움 때 실제로 할 일. 여러 사람이 쓰는 PC이면:
 // - Windows 잠금·절전: 물어볼 사람이 없으니 바로 모두 로그아웃('logout_all')
 // - 입력 없음: 화면을 가리고 모두 로그아웃할지 확인('confirm_away'), 정한 시간 안에 본인 확인이 없으면 모두 로그아웃
@@ -166,6 +177,7 @@ function summary(policy) {
 }
 
 module.exports = {
+  noErpPolicy,
   ROLES,
   ROLE_NAME,
   IDLE_MINUTES,
