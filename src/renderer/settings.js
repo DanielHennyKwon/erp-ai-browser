@@ -216,9 +216,66 @@ $('aik-erp').addEventListener('change', async (e) => {
 });
 api.onAiKeys((st) => renderAik(st));
 
+// ---------- 장부 금고 ----------
+function renderSafe(st) {
+  const s = st || {};
+  $('safe-create').hidden = !(s.ok && s.owner && !s.created && !s.pending);
+  $('safe-open').hidden = !(s.ok && s.owner && !s.unlocked && !s.pending);
+  $('safe-backup').hidden = !(s.ok && s.owner && s.unlocked);
+  $('safe-folder').hidden = !(s.ok && s.created);
+  if (!s.ok) {
+    $('safe-now').textContent = '쓸 수 없음';
+    setMsg('safe-msg', s.message || '');
+    return;
+  }
+  const n = (s.chains || []).reduce((a, c) => a + (Number(c.lastSeq) || 0), 0);
+  $('safe-now').textContent = s.unlocked ? `기록 ${n.toLocaleString()}개 보관` : s.created ? '잠김' : '아직 없음';
+  const last = s.last ? (s.last.ok ? `마지막 백업: ${new Date(s.last.at).toLocaleString()} · 새 기록 ${s.last.added}개 · 사슬 검사 통과` : `마지막 백업이 멈췄어요: ${s.last.message}`) : '';
+  setMsg('safe-msg', [!s.owner ? '장부 금고는 회사 대표가 ERP에 로그인했을 때 써요.' : '', s.unlocked ? `폴더: ${s.dir}` : '', last].filter(Boolean).join('\n'), s.last && !s.last.ok ? 'bad' : '');
+}
+async function loadSafe() {
+  try {
+    renderSafe(await api.safeState());
+  } catch (_) {
+    /* 지난 상태로 */
+  }
+}
+$('safe-make').addEventListener('click', async () => {
+  const r = await api.safeCreate($('safe-shares').checked);
+  if (!r.ok) return setMsg('safe-msg', r.message || '', 'bad');
+  $('safe-phrase').textContent = r.shares && r.shares.length ? r.shares.map((p, i) => `조각 ${i + 1}: ${p}`).join('\n\n') : r.phrase;
+  $('safe-typed').placeholder = `${r.check} (예: AB12CD34)`;
+  $('safe-create').hidden = true;
+  $('safe-show').hidden = false;
+});
+$('safe-ok').addEventListener('click', async () => {
+  setMsg('safe-msg', '금고를 만들고 첫 백업을 하는 중…');
+  const r = await api.safeConfirm($('safe-typed').value);
+  if (!r.ok) return setMsg('safe-msg', r.message || '', 'bad');
+  $('safe-phrase').textContent = '';
+  $('safe-typed').value = '';
+  $('safe-show').hidden = true;
+  renderSafe(r.state);
+});
+$('safe-unlock').addEventListener('click', async () => {
+  const r = await api.safeUnlock([$('safe-p1').value, $('safe-p2').value]);
+  $('safe-p1').value = '';
+  $('safe-p2').value = '';
+  if (!r.ok) return setMsg('safe-msg', r.message || '', 'bad');
+  renderSafe(r.state);
+});
+$('safe-backup').addEventListener('click', async () => {
+  setMsg('safe-msg', '새 기록을 가져와 사슬을 검사하는 중…');
+  await api.safeBackup();
+  loadSafe();
+});
+$('safe-folder').addEventListener('click', () => api.safeOpenFolder());
+api.onSafe((st) => renderSafe(st));
+
 window.loadSettings = function loadSettings() {
   loadConn();
   loadAik();
+  loadSafe();
 };
 api.onInit((info) => {
   if (info && info.connection) renderConn(info.connection);

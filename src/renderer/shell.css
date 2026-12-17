@@ -448,3 +448,4 @@ body.no-tax .tax-only { display: none !important; }
 .conn-item .rt-row { margin-top: 4px; }
 #aik-body[hidden], .set-sec [hidden] { display: none !important; }
 .conn-item .mod-desc { white-space: pre-line; margin-left: 0; }
+.safe-phrase { font: 600 15px/1.6 ui-monospace, Consolas, monospace; background: #fff; border: 1px dashed var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; word-break: break-all; user-select: text; }

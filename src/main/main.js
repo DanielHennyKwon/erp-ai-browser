@@ -37,6 +37,7 @@ const CONN = require('./connection'); // 내 ERP 연결(2.0): 회사 자기 DB·
 const AD = require('./ai-direct'); // 내 AI(2.0): 회사 키로 이 PC에서 AI 회사로 바로
 const { AiKeyBook } = require('./ai-keys');
 const { pseudonymizeRequest } = require('./pseudo');
+const LS = require('./ledger-safe'); // 장부 금고 2층(2.0): 회사 DB 변경 사슬을 대표 PC에 암호화 사본으로
 const ES = require('./erp-session');
 const os = require('node:os');
 
@@ -514,6 +515,128 @@ async function askViaRaw(request) {
   if (out && out.ok) return { ...out, answer: pseudo.restore(out.answer), masked: pseudo.summary() };
   return out;
 }
+
+// ---------- 장부 금고(2.0) ----------
+// 회사 ERP(설치판 029)의 vault_log를 대표가 로그인해 있을 때 가져와, 대표만 아는 복구 문구로 암호화해 문서\ERP 장부 금고\<연결>에 쌓는다.
+// 복구 문구(또는 나눠 쥔 조각)는 만들 때 한 번만 보여 주고 어디에도 저장하지 않는다. 날마다 쓰는 키만 이 PC에 Windows 암호화로 둔다.
+let safePending = null; // { secret, phrase, shares }
+let safeLast = null;
+function safeDir() {
+  if (!conn) return null;
+  const nice = String(conn.name || 'ERP').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
+  return path.join(app.getPath('documents'), 'ERP 장부 금고', `${nice}-${conn.id}`);
+}
+function safeKeyFile() {
+  return conn ? path.join(app.getPath('userData'), `ledger-key-${conn.id}.enc`) : null;
+}
+function safeKey() {
+  const f = safeKeyFile();
+  if (!f || !routineCipher || !routineCipher.available()) return null;
+  try {
+    return Buffer.from(routineCipher.decrypt(fs.readFileSync(f)), 'hex');
+  } catch {
+    return null;
+  }
+}
+function safeOwner() {
+  const id = erpWatcher && erpWatcher.identity;
+  return !!(id && id.ok && id.role === 'owner' && erpWatcher.confirmedUserId());
+}
+function safeState() {
+  if (!conn || !erpOn()) return { ok: false, message: '회사 ERP를 연결하면 쓸 수 있어요.' };
+  if (conn.legacy) return { ok: false, message: '옛 운영사 ERP에는 장부 금고가 없어요. 회사 DB로 옮긴 뒤 쓸 수 있어요.' };
+  const dir = safeDir();
+  const safe = new LS.LedgerSafe({ dir });
+  const meta = safe.meta();
+  let chains = [];
+  try {
+    chains = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => /^[0-9a-f-]{36}$/.test(n)).map((c) => ({ chain: c, ...safe.tail(c) })) : [];
+  } catch {
+    chains = [];
+  }
+  return { ok: true, owner: safeOwner(), created: !!meta, unlocked: !!(meta && safeKey() && safe.keyMatches(safeKey())), dir, chains, last: safeLast, shares: meta ? meta.shares || 0 : 0, pending: !!safePending };
+}
+function safeCreate(shares) {
+  if (!safeOwner()) return { ok: false, message: '장부 금고는 회사 대표만 만들 수 있어요(ERP에 대표로 로그인).' };
+  const st = safeState();
+  if (!st.ok) return st;
+  if (st.created) return { ok: false, message: '이 PC에 이미 금고가 있어요. 다른 PC에서 만든 금고를 이어 쓰려면 복구 문구로 열어 주세요.' };
+  const { phrase, secret } = LS.newPhrase();
+  safePending = { secret, phrase, shares: shares ? LS.splitSecret(secret, 3, 2) : [] };
+  // 문구는 이번 한 번만 화면으로 보낸다(종이에 적거나 인쇄). 앱은 저장하지 않는다.
+  return { ok: true, phrase: shares ? '' : phrase, shares: safePending.shares, check: shares ? '첫 조각의 마지막 두 묶음' : '마지막 두 묶음' };
+}
+function safeStoreKey(key) {
+  const f = safeKeyFile();
+  if (!routineCipher || !routineCipher.available()) throw new Error('이 PC에서는 암호화 저장을 쓸 수 없어요');
+  fs.writeFileSync(f, routineCipher.encrypt(key.toString('hex')), { mode: 0o600 });
+}
+async function safeConfirm(typed) {
+  if (!safePending) return { ok: false, message: '먼저 [금고 만들기]를 눌러 주세요.' };
+  const ref = safePending.shares.length ? safePending.shares[0] : safePending.phrase;
+  const want = ref.split('-').slice(-2).join('');
+  if (String(typed).toUpperCase().replace(/[\s-]/g, '') !== want) return { ok: false, message: '적어 둔 문구의 마지막 두 묶음이 맞지 않아요. 종이에 옮겨 적은 글자를 다시 봐 주세요.' };
+  const key = LS.deriveKey(safePending.secret);
+  const safe = new LS.LedgerSafe({ dir: safeDir() });
+  safe.create(key, { shares: safePending.shares.length });
+  safeStoreKey(key);
+  safePending = null;
+  const b = await safeBackup('first');
+  return { ok: true, backup: b, state: safeState() };
+}
+async function safeUnlock(phrases) {
+  const list = phrases.filter((p) => String(p).trim());
+  if (!list.length) return { ok: false, message: '복구 문구(또는 조각 2개)를 넣어 주세요.' };
+  const r = list.length === 1 ? LS.decodePhrase(list[0]) : LS.combineShares(list);
+  if (!r.ok) return r;
+  if (list.length === 1 && r.kind !== 'S') return { ok: false, message: '조각 문구예요. 조각은 2개를 함께 넣어 주세요.' };
+  const key = LS.deriveKey(r.secret);
+  const safe = new LS.LedgerSafe({ dir: safeDir() });
+  if (safe.meta() && !safe.keyMatches(key)) return { ok: false, message: '이 금고의 복구 문구가 아니에요.' };
+  if (!safe.meta()) safe.create(key, { shares: list.length > 1 ? 3 : 0 });
+  safeStoreKey(key);
+  return { ok: true, state: safeState() };
+}
+let safeBusy = false;
+async function safeBackup(reason) {
+  if (safeBusy) return { ok: false, message: '백업하는 중이에요.' };
+  const st = safeState();
+  if (!st.ok) return st;
+  if (!st.owner) return { ok: false, message: '대표로 ERP에 로그인했을 때 백업해요.' };
+  const key = safeKey();
+  if (!key || !st.unlocked) return { ok: false, message: '먼저 금고를 만들거나 복구 문구로 열어 주세요.' };
+  const sess = erpWatcher && erpWatcher.session;
+  if (!sess || !sess.accessToken) return { ok: false, message: 'ERP 로그인을 확인하지 못했어요.' };
+  safeBusy = true;
+  try {
+    const base = { supabaseUrl: config.erpSupabaseUrl, publishableKey: config.erpPublishableKey, token: sess.accessToken };
+    const cl = await LS.listChains(base);
+    if (!cl.ok) return (safeLast = { ok: false, at: Date.now(), message: cl.message });
+    const safe = new LS.LedgerSafe({ dir: safeDir() });
+    let added = 0;
+    for (const c of cl.chains) {
+      const r = await LS.backupChain({ safe, key, chain: c.chain_key, pull: (chain, after) => LS.pullSince({ ...base, chain, after }) });
+      if (!r.ok) return (safeLast = { ok: false, at: Date.now(), message: r.message, chain: c.chain_key });
+      added += r.added;
+    }
+    safeLast = { ok: true, at: Date.now(), added, chains: cl.chains.length, reason };
+    return safeLast;
+  } catch (err) {
+    return (safeLast = { ok: false, at: Date.now(), message: `백업하지 못했어요: ${err.message || err}` });
+  } finally {
+    safeBusy = false;
+    sendToShell('safe', safeState());
+  }
+}
+// 대표가 로그인해 있으면 30분마다 새 기록만 가져온다(사슬이 끊겼으면 알림)
+setInterval(() => {
+  try {
+    const st = safeState();
+    if (st.ok && st.owner && st.unlocked) safeBackup('auto').then((r) => { if (r && !r.ok && r.message) notify('장부 금고 백업이 멈췄어요', r.message); }).catch(() => {});
+  } catch {
+    /* 다음 차례에 */
+  }
+}, 30 * 60 * 1000);
 
 // ---------- 내 ERP 연결·내 AI(2.0) ----------
 function connPublic() {
@@ -1130,6 +1253,13 @@ function setupIpc() {
   });
   handle('aikeys:model', (req) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; const r = b.setModel(String(req?.provider || ''), String(req?.model || '')); return r.ok ? { ok: true, state: aiKeysState() } : r; });
   handle('aikeys:use', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; const r = b.use(String(p || '')); refreshQuota(true); return r.ok ? { ok: true, state: aiKeysState() } : r; });
+  // ---------- 장부 금고(2.0): 지울 수 없는 변경 사슬을 대표 PC에 암호화 사본으로 ----------
+  handle('safe:state', () => safeState());
+  handle('safe:create', (req) => safeCreate(!!req?.shares));
+  handle('safe:confirm', (req) => safeConfirm(String(req?.typed || '')));
+  handle('safe:unlock', (req) => safeUnlock(Array.isArray(req?.phrases) ? req.phrases.map(String).slice(0, 3) : []));
+  handle('safe:backup', () => safeBackup('manual'));
+  on('safe:open-folder', () => { const d = safeDir(); if (d) { fs.mkdirSync(d, { recursive: true }); shell.openPath(d); } });
   handle('aikeys:clear', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; b.clear(String(p || '')); return { ok: true, state: aiKeysState() }; });
 
   // 일반 업무 모듈(1.0): 끌어다 놓은 파일을 이 PC에서 읽어 요약·표를 만든다(AI로 보내지 않음)

@@ -201,6 +201,29 @@
             <div id="aik-msg" class="set-msg"></div>
           </div>
         </details>
+        <!-- 장부 금고(2.0): 지울 수 없는 변경 사슬을 대표 PC에 암호화 사본으로, 어느 시점이든 되살림 -->
+        <details id="safe-sec" class="rt-sec set-sec">
+          <summary>장부 금고 (대표만) <span id="safe-now" class="rt-count"></span></summary>
+          <p class="rt-hint">회사 ERP의 모든 넣기·고치기·지우기가 지울 수 없는 사슬로 남아요. 대표 PC가 그 사슬을 대표만 아는 복구 문구로 암호화해 문서 폴더에 쌓아, DB가 망가져도 어느 시점으로든 되살릴 수 있어요. 운영사는 문구도 자료도 몰라요.</p>
+          <div id="safe-msg" class="set-msg"></div>
+          <div id="safe-create" hidden>
+            <label class="set-check"><input id="safe-shares" type="checkbox" /> 한 사람이 다 쥐지 않고 3조각으로 나누기(아무 2조각이면 되살림. 예: 대표·배우자·세무대리인 봉투)</label>
+            <div class="rt-row"><button id="safe-make" type="button" class="primary">금고 만들기</button></div>
+          </div>
+          <div id="safe-show" hidden>
+            <p class="set-warn">아래 복구 문구를 종이에 그대로 옮겨 적어 금고·서랍 등 안전한 곳에 두세요. 이 화면을 닫으면 다시 볼 수 없고, 잃어버리면 아무도(운영사도) 되살릴 수 없어요. 사진·메일·메신저로 보내지 마세요.</p>
+            <pre id="safe-phrase" class="safe-phrase"></pre>
+            <input id="safe-typed" maxlength="20" placeholder="적어 둔 문구의 마지막 두 묶음 (예: AB12CD34)" autocomplete="off" />
+            <div class="rt-row"><button id="safe-ok" type="button" class="primary">적어 뒀어요, 금고 시작</button></div>
+          </div>
+          <div id="safe-open" hidden>
+            <p class="rt-hint">다른 PC에서 만든 금고를 이어 쓰거나 이 PC를 새로 설치했을 때: 복구 문구(또는 조각 2개)를 넣어 주세요.</p>
+            <input id="safe-p1" maxlength="80" placeholder="복구 문구 또는 조각 1" autocomplete="off" spellcheck="false" />
+            <input id="safe-p2" maxlength="80" placeholder="조각 2 (조각으로 나눈 경우)" autocomplete="off" spellcheck="false" />
+            <div class="rt-row"><button id="safe-unlock" type="button">문구로 열기</button></div>
+          </div>
+          <div class="rt-row"><button id="safe-backup" type="button">지금 백업</button><button id="safe-folder" type="button" class="link">금고 폴더 열기</button></div>
+        </details>
         <div id="mod-profile" class="mod-profile"></div>
         <p class="rt-hint">코어(탭·2분할·AI 옆 창·보관함·보호·지시함·문서 끌어다 넣기)는 늘 켜져 있어요. 업무별 기능은 모듈로 켜고 꺼요. 설정은 이 PC에만 저장돼요.</p>
         <ul id="mod-list" class="mod-list"></ul>
