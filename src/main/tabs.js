@@ -9,11 +9,12 @@ const ERP_PARTITION = 'persist:erp';
 const WEB_PARTITION = 'persist:web';
 
 class TabManager {
-  constructor({ window, config, onChange, webPreload = null, onClosed = null }) {
+  constructor({ window, config, onChange, webPreload = null, erpPreload = null, onClosed = null }) {
     this.window = window;
     this.config = config;
     this.onChange = onChange;
     this.webPreload = webPreload; // 일반 탭에만 붙는 도우미(로그인 폼 저장·채우기). ERP 탭에는 안 붙임
+    this.erpPreload = erpPreload; // ERP 탭에만 붙는 작은 통로(2.0: 끊겨도 PC에서 쓰기). 메인 프레임에만
     this.onClosed = onClosed;
     this.tabs = new Map();
     this.order = [];
@@ -78,6 +79,7 @@ class TabManager {
         webSecurity: true,
         spellcheck: false,
         ...(kind === 'web' && this.webPreload ? { preload: this.webPreload, nodeIntegrationInSubFrames: true } : {}),
+        ...(kind === 'erp' && this.erpPreload ? { preload: this.erpPreload } : {}),
       },
     });
     const tab = { id, kind, view, title: kind === 'erp' ? 'ERP' : '새 탭', url, loading: false };

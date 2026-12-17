@@ -38,6 +38,7 @@ const AD = require('./ai-direct'); // 내 AI(2.0): 회사 키로 이 PC에서 AI
 const { AiKeyBook } = require('./ai-keys');
 const { pseudonymizeRequest } = require('./pseudo');
 const LS = require('./ledger-safe'); // 장부 금고 2층(2.0): 회사 DB 변경 사슬을 대표 PC에 암호화 사본으로
+const OC = require('./offline-copy'); // 끊겨도 PC에서 쓰기(2.0): ERP 화면 사본을 이 PC에 잠가 둠·장부 금고에서 다시 열기
 const ES = require('./erp-session');
 const os = require('node:os');
 
@@ -186,6 +187,7 @@ function createWindow() {
       if (vaultUi) vaultUi.onTabs();
     },
     webPreload: path.join(__dirname, '..', 'preload', 'tab-preload.js'),
+    erpPreload: path.join(__dirname, '..', 'preload', 'erp-preload.js'),
     onClosed: (id) => vaultUi && vaultUi.onTabClosed(id),
   });
   tabs.onLayout = (info) => sendToShell('split', info);
@@ -620,6 +622,7 @@ async function safeBackup(reason) {
       added += r.added;
     }
     safeLast = { ok: true, at: Date.now(), added, chains: cl.chains.length, reason };
+    safeRememberOwner();
     return safeLast;
   } catch (err) {
     return (safeLast = { ok: false, at: Date.now(), message: `백업하지 못했어요: ${err.message || err}` });
@@ -627,6 +630,75 @@ async function safeBackup(reason) {
     safeBusy = false;
     sendToShell('safe', safeState());
   }
+}
+
+// ---------- 끊겨도 PC에서 쓰기(2.0) ----------
+// ERP 탭(메인 프레임, 회사 ERP 주소)만 이 통로를 쓸 수 있다. 사본은 userData\offline-copies에 Windows 암호화로.
+function safeOwnerFile() {
+  return conn ? path.join(app.getPath('userData'), `ledger-owner-${conn.id}.enc`) : null;
+}
+function safeRememberOwner() {
+  try {
+    const uid = erpWatcher && erpWatcher.confirmedUserId();
+    if (!uid || !routineCipher || !routineCipher.available()) return;
+    const who = { uid, name: (erpWatcher.identity && erpWatcher.identity.userName) || '' };
+    fs.writeFileSync(safeOwnerFile(), routineCipher.encrypt(JSON.stringify(who)), { mode: 0o600 });
+  } catch {
+    /* 다음 백업 때 */
+  }
+}
+function safeOwnerSaved() {
+  try {
+    return JSON.parse(routineCipher.decrypt(fs.readFileSync(safeOwnerFile())));
+  } catch {
+    return null;
+  }
+}
+let offCopies = null;
+function offlineCopies() {
+  if (!offCopies) offCopies = new OC.OfflineCopies({ dir: path.join(app.getPath('userData'), 'offline-copies'), cipher: routineCipher });
+  return offCopies;
+}
+// 요청이 ERP 탭의 메인 프레임에서, 지금 연결한 회사 ERP 주소에서 왔는지
+function senderIsErp(event) {
+  try {
+    const t = tabs && tabs.erp();
+    if (!t || !conn || event.sender !== t.view.webContents) return false;
+    const fr = event.senderFrame;
+    if (!fr || fr !== event.sender.mainFrame) return false;
+    return new URL(fr.url).origin === new URL(config.erpUrl).origin;
+  } catch {
+    return false;
+  }
+}
+function registerOfflineIpc() {
+  const guardErp = (fn) => async (event, ...args) => {
+    if (!senderIsErp(event) || (guard && guard.locked)) return { ok: false, message: 'not allowed' };
+    return fn(...args);
+  };
+  ipcMain.handle('erpoff:save', guardErp((key, text) => (OC.keyAllowed(key, config.erpSupabaseUrl) ? offlineCopies().save(key, String(text)) : { ok: false, message: '열쇠가 맞지 않아요' })));
+  ipcMain.handle('erpoff:load', guardErp((key) => (OC.keyAllowed(key, config.erpSupabaseUrl) ? offlineCopies().load(key) : null)));
+  ipcMain.handle('erpoff:clear', guardErp((key) => (OC.keyAllowed(key, config.erpSupabaseUrl) ? offlineCopies().clear(key) : { ok: false })));
+  ipcMain.handle('erpoff:restore', guardErp(async () => {
+    const st = safeState();
+    if (!st.ok) return { ok: false, error: st.message };
+    if (!st.created || !st.unlocked) return { ok: false, error: '이 PC에 장부 금고가 없거나 열려 있지 않아요. 설정 > 장부 금고에서 복구 문구로 열어 주세요.' };
+    const who = safeOwnerSaved();
+    if (!who) return { ok: false, error: '이 PC 장부 금고의 대표 정보를 찾지 못했어요. 대표로 한 번 로그인해 백업한 뒤에 쓸 수 있어요.' };
+    const ans = await dialog.showMessageBox(win, {
+      type: 'question',
+      buttons: ['장부 금고 사본으로 열기', '그만두기'],
+      defaultId: 1,
+      cancelId: 1,
+      title: '끊겨도 PC에서 쓰기',
+      message: '회사 클라우드에 닿지 못해요. 이 PC 장부 금고 사본으로 ERP를 열까요?',
+      detail: `${who.name || '대표'}님 장부를 마지막 백업 시점 모습으로 이 PC에서 엽니다. 고친 것은 다시 이어지면 클라우드와 맞춰 올립니다.`,
+    });
+    if (ans.response !== 0) return { ok: false };
+    const r = OC.rowsFromSafe(new LS.LedgerSafe({ dir: safeDir() }), safeKey(), st.chains.map((c) => c.chain));
+    if (!r.ok) return { ok: false, error: r.message };
+    return { ok: true, rows: r.rows, at: r.at, who: { uid: who.uid, name: who.name, loginId: '' } };
+  }));
 }
 // 대표가 로그인해 있으면 30분마다 새 기록만 가져온다(사슬이 끊겼으면 알림)
 setInterval(() => {
@@ -1619,12 +1691,16 @@ if (!app.requestSingleInstanceLock()) {
     });
     setupSessions();
     setupIpc();
+    registerOfflineIpc();
     setupMenu();
     createWindow();
     // 개발 중 연기 시험(설치본에서는 쓰지 않음): 창을 띄운 뒤 탭 상태를 찍고 끝낸다
     if (!app.isPackaged && process.env.ERPAI_SMOKE) {
       setTimeout(async () => {
         const out = { modules: mods, erpTab: !!(tabs && tabs.erp()), tabs: tabs ? Array.from(tabs.tabs.values()).map((t) => t.kind) : [], erpWatcher: !!erpWatcher, guard: guard ? guard.state() : null, profile: profileState() };
+        if (tabs && tabs.erp()) out.erpOffline = await tabs.erp().view.webContents.executeJavaScript(`(async () => ({ bridge: typeof window.erpaiOffline, keys: window.erpaiOffline ? Object.keys(window.erpaiOffline).join(',') : '', url: location.href.slice(0, 40), save: window.erpaiOffline ? await window.erpaiOffline.save('erp-off:x:y', '{}') : null, own: window.erpaiOffline ? [await window.erpaiOffline.save('erp-off:' + ${JSON.stringify(String(config.erpSupabaseUrl || ''))} + ':00000000-0000-4000-8000-000000000001', '{\"v\":1}'), await window.erpaiOffline.load('erp-off:' + ${JSON.stringify(String(config.erpSupabaseUrl || ''))} + ':00000000-0000-4000-8000-000000000001')] : null, off: typeof OFF === 'undefined' ? null : !!window.ERPOFF }))()`).catch((err) => String(err));
+        const wt = tabs ? Array.from(tabs.tabs.values()).find((t) => t.kind === 'web') : null;
+        if (wt) out.webOffline = await wt.view.webContents.executeJavaScript('typeof window.erpaiOffline').catch((err) => String(err));
         if (process.env.ERPAI_SMOKE === 'local') { out.confirm = await confirmLocal(); out.profileAfter = profileState(); out.tasks = !!tasksBook(); out.vault = vault.status(); }
         if (process.env.ERPAI_SMOKE_DOC) {
           const f = process.env.ERPAI_SMOKE_DOC;
