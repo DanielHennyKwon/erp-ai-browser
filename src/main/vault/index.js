@@ -73,15 +73,40 @@ class VaultService {
     this._emit('user');
   }
 
+  // ERP 없이 쓸 때(1.0): Windows 본인 확인을 마친 '이 PC 사용자' 프로필로 연다. null이면 닫는다.
+  // profile: { id, label, base } (base는 profileKey 앞부분, 기본 'local')
+  setLocalUser(profile) {
+    if (!profile || !profile.id) {
+      if (!this.user) return;
+      this.lock.reset();
+      this.user = null;
+      this._emit('user');
+      return;
+    }
+    if (this.user && this.user.id === profile.id) return;
+    this.lock.reset();
+    const store = new ProfileStore({ baseDir: this.baseDir, key: profileKey(profile.base || 'local', profile.id), cipher: this.cipher });
+    this.user = {
+      id: profile.id,
+      local: true,
+      label: profile.label || '이 PC 사용자',
+      store,
+      bookmarks: B.sanitizeTree(store.read('bookmarks', B.emptyTree)),
+      logins: L.sanitizeList(store.read('logins', L.emptyList)),
+      lockFile: store.read('lock', () => ({})),
+    };
+    this._emit('user');
+  }
+
   status() {
     if (!this.cipher.available()) return { ready: false, reason: 'crypto', message: '이 PC에서는 암호화 저장을 쓸 수 없어 보관함을 열지 않아요.' };
-    if (!this.user) return { ready: false, reason: 'login', message: 'ERP에 로그인하면 내 북마크와 비밀번호 보관함을 쓸 수 있어요.' };
+    if (!this.user) return { ready: false, reason: 'login', message: this.loginHint || 'ERP에 로그인하면 내 북마크와 비밀번호 보관함을 쓸 수 있어요.' };
     return { ready: true, user: this.user.label, crypto: this.cipher.describe() };
   }
 
   _need() {
     if (!this.cipher.available()) throw new Error('이 PC에서는 암호화 저장을 쓸 수 없어요');
-    if (!this.user) throw new Error('ERP에 로그인한 뒤 써 주세요');
+    if (!this.user) throw new Error(this.loginHint || 'ERP에 로그인한 뒤 써 주세요');
     return this.user;
   }
 

@@ -408,7 +408,7 @@ function isActionRequest(q) {
   return ACTION_RE.test(String(q || ''));
 }
 
-function showAnswer(el, answer, handoff) {
+function showAnswer(el, answer, handoff, route) {
   el.className = 'msg ai md';
   const body = document.createElement('div');
   const tables = renderMarkdown(body, answer || '(빈 답)');
@@ -438,6 +438,11 @@ function showAnswer(el, answer, handoff) {
     bar.appendChild(xl);
   }
   el.appendChild(bar);
+  // AI 기본법 제31조 제2항: AI가 만든 결과임을 답마다 표시(1.0)
+  const lab = document.createElement('div');
+  lab.className = 'ai-label';
+  lab.textContent = `AI 생성 (Claude) · 검토 전 참고 자료${route && route.where ? ` · 처리: ${route.where}` : ''}`;
+  el.appendChild(lab);
 }
 
 // 엑셀 저장 결과 알림 (폴더 열기 단추)
@@ -448,15 +453,20 @@ function showSaved(res) {
   persist({ role: 'file', name: res.name, path: res.path, text: res.message || '' });
 }
 
-async function ask(req, label) {
-  addMsg('user', label);
-  persist({ role: 'user', text: label });
-  const pending = addMsg('ai', '…');
+async function ask(req, label, again) {
+  let pending = again;
+  if (!pending) {
+    addMsg('user', label);
+    persist({ role: 'user', text: label });
+    pending = addMsg('ai', '…');
+  }
   setBusy(true);
   try {
     const res = await api.ask(req);
+    // AI 문(1.0): 처음 쓸 때 생성형 AI 사용 안내, 국외 처리 동의로 멈춘 회사, 꺼진 모듈
+    if (!res.ok && window.handleGate && window.handleGate(pending, res, () => ask(req, label, pending))) return;
     if (res.ok) {
-      showAnswer(pending, res.answer, req.mode === 'chat' ? req.question : '');
+      showAnswer(pending, res.answer, req.mode === 'chat' ? req.question : '', res.route);
       persist({ role: 'ai', text: res.answer || '' });
     } else if (res.notConnected) {
       pending.className = 'msg note';
@@ -778,6 +788,8 @@ function showPane(which) {
   $('pane-agent').hidden = which !== 'agent';
   $('pane-routines').hidden = which !== 'routines';
   $('pane-guard').hidden = which !== 'guard';
+  $('pane-modules').hidden = which !== 'modules';
+  if (which === 'modules' && window.renderModulesPane) window.renderModulesPane();
   if (which === 'routines') api.routinesGet().then(renderRoutines).catch(() => {});
   if (which === 'ask') $('question').focus();
 }
@@ -917,6 +929,11 @@ async function startAgent(goal) {
   $('agent-start').disabled = true;
   try {
     const res = await api.agentStart({ goal, autoSafe: $('agent-auto').checked });
+    if (!res.ok && res.code && window.handleGate) {
+      const holder = addMsg('note', '');
+      if (window.handleGate(holder, res, () => { holder.remove(); startAgent(goal); })) return false;
+      holder.remove();
+    }
     if (!res.ok) {
       toast(res.message || '시작하지 못했습니다.');
       $('question').value = goal;
@@ -1875,17 +1892,25 @@ $('plus-btn').addEventListener('click', () => {
   hideMenus();
   m.textContent = '';
   const click = (id) => () => { hideMenus(); $(id).click(); };
+  const on = (id) => !window.moduleOn || window.moduleOn(id);
   m.appendChild(menuItem('이 페이지 요약', click('summarize')));
-  m.appendChild(menuItem('ERP 화면 설명', click('explain')));
-  m.appendChild(menuItem('웹 ↔ ERP 비교 (입력칸에 볼 것을 적으면 그 기준)', click('compare')));
-  m.appendChild(menuItem('연결 점검 (ERP 화면)', click('reconcile')));
+  if (on('erp')) {
+    m.appendChild(menuItem('ERP 화면 설명', click('explain')));
+    m.appendChild(menuItem('웹 ↔ ERP 비교 (입력칸에 볼 것을 적으면 그 기준)', click('compare')));
+    m.appendChild(menuItem('연결 점검 (ERP 화면)', click('reconcile')));
+  }
   m.appendChild(menuItem('표 → 엑셀 (AI로 보내지 않음)', click('excel')));
-  m.appendChild(el('div', 'mi-sep'));
-  m.appendChild(menuItem('신고 안내 (홈택스·위택스)', click('tax-guide')));
-  m.appendChild(menuItem('양도·상속·증여', click('asset-tax')));
+  if (on('docs')) m.appendChild(menuItem('📄 문서 열기: 엑셀·워드·PDF·글 → 요약·표 (이 PC 안)', () => { hideMenus(); window.pickDocs && window.pickDocs(); }));
+  if (on('tax')) {
+    m.appendChild(el('div', 'mi-sep'));
+    m.appendChild(menuItem('홈택스 신고 절차 도움말 (세목 6개)', () => { hideMenus(); window.showHometaxHelp && window.showHometaxHelp(); }));
+    m.appendChild(menuItem('신고 안내 (홈택스·위택스)', click('tax-guide')));
+    if (on('erp') && !$('asset-tax').hidden) m.appendChild(menuItem('양도·상속·증여', click('asset-tax')));
+  }
   m.appendChild(el('div', 'mi-sep'));
   m.appendChild(menuItem('📋 지시함 (마디·세트·루틴)', () => { hideMenus(); showPane('routines'); }));
   m.appendChild(menuItem('🗂 모든 작업', () => { hideMenus(); taskFilter = ''; showPane('tasks'); }));
+  m.appendChild(menuItem('⚙ 모듈 켜고 끄기', () => { hideMenus(); showPane('modules'); }));
   m.hidden = false;
 });
 

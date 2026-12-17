@@ -29,6 +29,11 @@ const { ChatGptLink } = require('./chatgpt');
 const { buildPrompt } = require('./ai-prompt');
 const DW = require('./detached');
 const { ErpPopups } = require('./erp-popups');
+const M = require('./modules');
+const { AiGate } = require('./ai-gate');
+const DOCS = require('./docs');
+const HELP = require('./hometax-help');
+const os = require('node:os');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
@@ -57,6 +62,20 @@ let routineRunning = null;
 let taskBook = null; // AI 도우미 작업(0.9.0): ERP 사용자별, 이 PC에만 암호화
 let taskUid = null; // 지금 도는 세트 {id, name, reason, step, total}
 const CHATGPT_PARTITION = 'persist:chatgpt-login';
+// 코어와 모듈(1.0): ERP 없이도 시작한다. ERP가 꺼져 있으면 '이 PC 사용자' 프로필(Windows 본인 확인 뒤)로 보관함·작업·지시함을 연다.
+let mods = M.defaults();
+let aiGate = null;
+let localConfirmed = false; // ERP 없이 쓸 때 Windows Hello로 본인 확인을 마쳤는지(이번 실행 동안)
+const erpOn = () => M.enabled(mods, 'erp');
+const LOCAL_ID = () => M.localProfileId({ username: (() => { try { return os.userInfo().username; } catch { return ''; } })(), hostname: os.hostname() });
+// 지금 프로필: ERP가 켜져 있으면 서버가 확인한 ERP 사용자, 꺼져 있으면 본인 확인을 마친 이 PC 사용자
+function profileUid() {
+  if (erpOn()) return erpWatcher ? erpWatcher.confirmedUserId() : null;
+  return localConfirmed ? LOCAL_ID() : null;
+}
+function profileBase() {
+  return erpOn() ? config.erpSupabaseUrl || config.erpUrl : 'local';
+}
 
 // 화면 배치 기억(이 PC): 시작할 때 구글 탭을 열지
 function uiFile() {
@@ -137,6 +156,13 @@ function createWindow() {
   });
   win.contentView.addChildView(shellView);
   shellView.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  if (!app.isPackaged && process.env.ERPAI_SMOKE) {
+    shellView.webContents.on('console-message', (e, level, message) => {
+      const lv = typeof level === 'number' ? level : e.level;
+      const msg = typeof message === 'string' ? message : e.message;
+      if (lv === 3 || lv === 'error') smokeErrors.push(String(msg).slice(0, 300));
+    });
+  }
   // 셸 화면은 다른 주소로 이동하거나 새 창을 열 수 없다.
   shellView.webContents.on('will-navigate', (e) => e.preventDefault());
   shellView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -152,6 +178,8 @@ function createWindow() {
     onClosed: (id) => vaultUi && vaultUi.onTabClosed(id),
   });
   tabs.onLayout = (info) => sendToShell('split', info);
+  tabs.erpEnabled = erpOn();
+  tabs.onErpBlocked = () => sendToShell('toast', 'ERP·회계 모듈이 꺼져 있어 ERP 화면은 열지 않아요. 설정 > 모듈에서 켤 수 있어요.');
   erpPopups = new ErpPopups({
     config,
     partition: ERP_PARTITION,
@@ -199,8 +227,17 @@ function createWindow() {
   });
 
   shellView.webContents.once('did-finish-load', async () => {
-    sendToShell('init', { sidebarOpen, aiConnected: !!config.aiEndpoint, erpUrl: config.erpUrl });
+    sendToShell('init', { sidebarOpen, aiConnected: !!config.aiEndpoint, erpUrl: config.erpUrl, modules: M.publicState(mods), erp: erpOn(), profile: profileState() });
     sendChatGpt();
+    if (!erpOn()) {
+      // ERP·회계 모듈이 꺼져 있으면(1.0) ERP 탭 없이 코어만으로 시작한다. 시작 탭(구글)을 앞에 띄운다.
+      startGuard();
+      openStartTabs({ activate: true, force: true });
+      if (!tabs.active()) tabs.createWebTab('about:blank');
+      sendToShell('toast', 'ERP 없이 시작했어요. 보관함·작업을 쓰려면 AI 옆 창의 [본인 확인]을 눌러 주세요.');
+      layout();
+      return;
+    }
     // 앞 사람이 남긴 ERP 로그인을 지우고 시작(보호 설정 '브라우저를 켤 때 ERP 로그인 지우기', 기본 켬)
     const fresh = startFreshOn();
     if (fresh) {
@@ -306,8 +343,9 @@ function startTabsOn() {
 }
 
 // 없는 것만 새 탭으로 연다. focus: 열거나 찾은 첫 탭으로 간다.
-function openStartTabs({ activate = false, only = null } = {}) {
+function openStartTabs({ activate = false, only = null, force = false } = {}) {
   if (!tabs || tabs.lockMode !== 'none') return;
+  if (force && !startTabsOn() && !only) { if (activate && !tabs.active()) tabs.createWebTab('about:blank'); return; }
   let first = null;
   for (const p of ST.startTabsFrom(config)) {
     if (only && p.url !== only) continue;
@@ -341,6 +379,10 @@ function startTabsMenu(pos) {
 // ---------- 화면 2분할(0.7.0): 왼쪽 ERP, 오른쪽 일반 탭 ----------
 function toggleSplit(force, quiet = false) {
   if (!tabs || tabs.lockMode !== 'none') return;
+  if (!erpOn()) {
+    if (!quiet) sendToShell('toast', '2분할은 왼쪽 ERP·오른쪽 웹 화면이라 ERP·회계 모듈을 켰을 때 써요.');
+    return;
+  }
   const on = typeof force === 'boolean' ? force : !tabs.split;
   const ok = tabs.setSplit(on);
   if (on && !ok) {
@@ -424,6 +466,15 @@ function openChatGptWindow(url) {
 
 // AI 묻기: 내 ChatGPT 구독을 쓰면 이 PC에서 OpenAI로 바로, 아니면 ERP 서버 함수로
 async function askVia(request) {
+  // AI 문(1.0): 모듈이 켜져 있는지, 사전 고지를 확인했는지, 국외 처리 동의로 막힌 회사인지 먼저 본다. 모든 모듈이 같은 문을 지난다.
+  const cid = erpWatcher ? erpWatcher.companyId() : null;
+  const gctx = { mods, request, profileId: profileUid(), companyId: cid, erpOn: erpOn() && !!tabs.erp() };
+  const pass = aiGate.before(gctx);
+  if (!pass.ok) return pass;
+  const out0 = await askViaRaw(request);
+  return aiGate.after(gctx, out0);
+}
+async function askViaRaw(request) {
   const erp = tabs.erp();
   if (usingChatGpt()) {
     // 법률검토(2026-12-15): ChatGPT 개인 구독(소비자 약관)으로는 회사 ERP 자료를 보내지 않는다. ERP 화면이 든 요청은 막는다
@@ -439,6 +490,42 @@ async function askVia(request) {
   const out = await askAI(config, request, erp ? erp.view.webContents : null, erpWatcher ? erpWatcher.companyId() : null);
   if (out && out.quota) sendToShell('ai-quota', out.quota); // 답할 때마다 남은 사용량 고침
   return out;
+}
+
+// ---------- 이 PC 사용자 프로필(ERP 없이 쓸 때, 1.0) ----------
+function profileState() {
+  if (erpOn()) return { kind: 'erp', ready: !!profileUid() };
+  return { kind: 'local', ready: localConfirmed, label: localConfirmed ? '이 PC 사용자' : '본인 확인 전' };
+}
+function onProfileChanged() {
+  if (!erpOn() && vault) vault.setLocalUser(localConfirmed ? { id: LOCAL_ID(), label: '이 PC 사용자', base: 'local' } : null);
+  routines();
+  tasksBook();
+  sendRoutines();
+  sendToShell('tasks-user', { ok: !!taskBook });
+  sendToShell('profile', profileState());
+}
+async function confirmLocal() {
+  if (erpOn()) return { ok: false, message: 'ERP를 쓰는 동안에는 ERP 로그인으로 보관함·작업이 열려요.' };
+  if (localConfirmed) return { ok: true };
+  // 개발 중 리눅스 시험용(설치본에서는 쓰지 않음)
+  const devOk = !app.isPackaged && process.env.ERPAI_DEV_LOCAL_OK === '1';
+  const r = devOk ? { status: 'verified' } : await windowsHello({ mode: 'verify', message: 'ERP AI Browser에서 이 PC 사용자의 보관함·작업을 열려면 본인 확인이 필요해요' });
+  if (r.status !== 'verified') {
+    const why = r.status === 'unavailable' ? 'Windows Hello를 쓸 수 없는 PC예요. 보관함·작업 저장은 ERP·회계 모듈을 켜고 ERP에 로그인하면 써요. 지금 대화는 이 창에만 남아요.' : r.status === 'canceled' ? '본인 확인을 취소했어요.' : 'Windows 본인 확인을 마치지 못했어요.';
+    return { ok: false, status: r.status, message: why };
+  }
+  localConfirmed = true;
+  onProfileChanged();
+  return { ok: true };
+}
+function closeLocal() {
+  if (!localConfirmed) return;
+  localConfirmed = false;
+  onProfileChanged();
+}
+function aiCtx(request) {
+  return { mods, request, profileId: profileUid(), companyId: erpWatcher ? erpWatcher.companyId() : null, erpOn: erpOn() && !!(tabs && tabs.erp()) };
 }
 
 function toggleSidebar() {
@@ -472,6 +559,7 @@ async function clearWebLogins() {
   await session.fromPartition(WEB_PARTITION).clearStorageData();
   await session.fromPartition(CHATGPT_PARTITION).clearStorageData().catch(() => {}); // OpenAI 로그인 창의 로그인(토큰은 ERP 사용자별 파일이라 그대로)
   if (startTabsOn() && tabs.lockMode === 'none') openStartTabs({ activate: false });
+  if (!erpOn() && tabs.lockMode === 'none' && !tabs.active()) tabs.createWebTab('about:blank'); // ERP 없이 쓸 때 탭이 하나도 없지 않게
 }
 
 // ---------- 여러 사람이 쓰는 PC(0.9.1) ----------
@@ -546,8 +634,9 @@ function startGuard() {
       if (vaultUi && mode !== 'none') vaultUi.onTabs(); // 알림 줄 정리
       layout();
     },
-    clearErp: clearErpLogin,
+    clearErp: async () => (erpOn() ? clearErpLogin() : closeLocal()),
     clearWeb: clearWebLogins,
+    erpEnabled: erpOn,
     stopAgent: () => agent && agent.stop(),
     hello: (opts) => windowsHello(opts),
     hasPin: () => !!(vault && vault.user && vault.user.lockFile && vault.user.lockFile.pin),
@@ -734,11 +823,14 @@ function setupIpc() {
     // 세율·공제를 물으면 현행 법령으로 대조한 표를 함께 보낸다(0.6.5). AI가 옛 세율로 답하지 않게.
     const rateTax = mode === 'chat' ? RT.taxFor(userQ) : null;
     if (rateTax) question = `${question}\n아래 표는 현행 법령 원문으로 대조한 값입니다. 세율·공제는 이 표를 따르고 근거 조문을 함께 쓰세요. "확인 필요" 표시는 그렇게 밝혀 주세요.\n${RT.compact(rateTax, 1800)}`;
-    return askVia({ mode, question: question.slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null });
+    const module = want === 'tax_step' ? 'tax' : ['explain_erp', 'compare', 'reconcile'].includes(want) ? 'erp' : 'core';
+    return askVia({ module, mode, question: question.slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null });
   });
 
   // 신고 안내(홈택스·위택스): 세목 목록, 지금 탭이 홈택스·위택스인지, 목표 글에 맞는 세목
+  const taxOff = () => (M.enabled(mods, 'tax') ? null : { ok: false, message: '세무 실무 모듈이 꺼져 있어요. ⚙ 모듈에서 켜 주세요.' });
   handle('guide:list', () => {
+    if (taxOff()) return { ...taxOff(), taxes: [] };
     const t = tabs.active();
     const url = t ? t.view.webContents.getURL() : '';
     const hit = TG.match(t ? t.view.webContents.getTitle() : '');
@@ -748,13 +840,14 @@ function setupIpc() {
     return { taxes, site: TG.taxSiteOf(url), suggest: suggest || (taxes[0] && taxes[0].id) };
   });
   handle('guide:get', (id) => {
+    if (taxOff()) return taxOff();
     const t = TG.get(String(id || ''));
     if (t && t.group === 'asset' && !erpConfirmed()) return { ok: false, message: 'ERP에 로그인하면 양도·상속·증여 안내를 볼 수 있어요.' };
     return t ? { ok: true, id: t.id, name: t.name, site: t.site, markdown: TG.toMarkdown(t) } : { ok: false, message: '그 세목 안내가 없어요.' };
   });
   // 양도·상속·증여 통합 메뉴: 세목 → 신고 유형 → 경로·기한·단계·첨부·확인할 것 (이 PC 안 정리본, AI로 보내지 않음)
   // 양도·상속·증여 메뉴는 ERP 로그인이 확인된 뒤에만(0.6.4)
-  const assetLocked = () => (erpConfirmed() ? null : { ok: false, locked: true, message: 'ERP에 로그인하면 양도·상속·증여 메뉴를 쓸 수 있어요.' });
+  const assetLocked = () => taxOff() || (erpConfirmed() ? null : { ok: false, locked: true, message: 'ERP에 로그인하면 양도·상속·증여 메뉴를 쓸 수 있어요.' });
   handle('asset:menu', () => assetLocked() || AT.menu());
   handle('asset:view', (req) => assetLocked() || AT.view(String(req?.tax || ''), String(req?.type || '')) || null);
   handle('asset:due', (req) => {
@@ -796,6 +889,7 @@ function setupIpc() {
     const goal = String(req?.goal || '').trim();
     if (!goal) return { ok: false, message: '무엇을 할지 적어 주세요.' };
     if (!config.aiEndpoint) return { ok: false, message: 'AI 서버 함수가 아직 연결되지 않았습니다.' };
+    { const g = aiGate.before(aiCtx({ module: 'core', mode: 'chat' })); if (!g.ok) return g; } // AI 문(1.0)
     const t = tabs.active();
     if (!t || !isWebUrl(t.view.webContents.getURL())) return { ok: false, message: '웹 페이지가 열린 탭에서 맡겨 주세요. 새 탭이면 먼저 주소를 열거나 검색해 주세요.' };
     agent = new AgentRun(agentDeps(), { goal, tabId: t.id, autoSafe: !!req?.autoSafe });
@@ -847,6 +941,87 @@ function setupIpc() {
   handle('routines:set-del', (id) => routineCall((b) => b.removeSet(String(id || ''))));
   handle('routines:run', (id) => runRoutineSet(String(id || ''), 'manual'));
 
+  // ---------- 코어와 모듈(1.0) ----------
+  handle('modules:get', () => ({ modules: M.publicState(mods), erp: erpOn(), profile: profileState() }));
+  handle('modules:set', async (req) => {
+    const id = String(req?.id || '');
+    let r;
+    try {
+      r = M.toggle(mods, id, !!req?.on);
+    } catch (err) {
+      return { ok: false, message: err.message || String(err) };
+    }
+    if (!r.changed) return { ok: true, modules: M.publicState(mods) };
+    if (r.restart && win) {
+      const ask = await dialog.showMessageBox(win, {
+        type: 'question',
+        title: 'ERP AI Browser',
+        message: `ERP·회계 모듈을 ${r.mods[id] ? '켜려면' : '끄려면'} 브라우저를 다시 시작해야 해요.`,
+        detail: r.mods[id] ? 'ERP 고정 탭이 다시 생기고, ERP 로그인으로 보관함·작업이 열려요.' : 'ERP 탭 없이 시작하고, 보관함·작업은 Windows 본인 확인 뒤 이 PC 사용자 것으로 열려요. ERP 사용자의 보관함·작업은 지우지 않고 그대로 둬요.',
+        buttons: ['다시 시작', '취소'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
+      if (ask.response !== 0) return { ok: false, canceled: true, modules: M.publicState(mods) };
+    }
+    try {
+      mods = M.save(app.getPath('userData'), r.mods);
+    } catch (err) {
+      return { ok: false, message: `저장하지 못했어요: ${err.message || err}` };
+    }
+    if (r.restart) {
+      closingChecked = true;
+      app.relaunch();
+      app.exit(0);
+      return { ok: true };
+    }
+    sendToShell('modules', { modules: M.publicState(mods), erp: erpOn(), profile: profileState() });
+    return { ok: true, modules: M.publicState(mods) };
+  });
+  handle('profile:confirm', () => confirmLocal());
+  handle('profile:close', () => { closeLocal(); return { ok: true }; });
+
+  // AI 문(1.0): 사전 고지 확인, 국외 처리 동의로 멈춘 회사 다시 확인
+  handle('ai:gate', (req) => aiGate.state(aiCtx(req || {})));
+  handle('ai:notice-ack', () => aiGate.ack(profileUid()));
+  handle('ai:recheck', () => aiGate.recheck(erpWatcher ? erpWatcher.companyId() : null));
+
+  // 일반 업무 모듈(1.0): 끌어다 놓은 파일을 이 PC에서 읽어 요약·표를 만든다(AI로 보내지 않음)
+  handle('docs:read', async (req) => {
+    if (!M.enabled(mods, 'docs')) return { ok: false, message: '일반 업무 모듈이 꺼져 있어요. 설정 > 모듈에서 켜 주세요.' };
+    const name = String(req?.name || '').slice(0, 200);
+    const buf = req && req.data ? Buffer.from(req.data) : null;
+    if (!buf) return { ok: false, message: '파일을 읽지 못했어요.' };
+    try {
+      const r = await DOCS.analyze(name, buf);
+      if (r.ok) lastDocs.set(r.id, r);
+      while (lastDocs.size > 10) lastDocs.delete(lastDocs.keys().next().value);
+      return r.ok ? DOCS.publicResult(r) : r;
+    } catch (err) {
+      return { ok: false, message: `파일을 읽지 못했어요: ${err.message || err}` };
+    }
+  });
+  handle('docs:excel', async (id) => {
+    const r = lastDocs.get(String(id || ''));
+    if (!r || !r.tables.length) return { ok: false, message: '엑셀로 저장할 표가 없어요.' };
+    return saveXlsx(r.tables.map((t) => ({ name: t.name, rows: t.rows })), r.name.replace(/\.[^.]+$/, ''), 'web', 0);
+  });
+  // AI로 더 자세히 요약(ERP·회계 모듈을 켜고 로그인했을 때만, AI 문을 지남)
+  handle('docs:ai', async (req) => {
+    const r = lastDocs.get(String(req?.id || ''));
+    if (!r) return { ok: false, message: '다시 끌어다 놓아 주세요.' };
+    return askVia({ module: 'docs', mode: 'summarize', question: String(req?.question || '').slice(0, 2000), page: { url: '', title: r.name, text: EG.maskRrn(DOCS.textForAi(r, config.maxPageChars || 20000)) }, tabKind: 'web' });
+  });
+
+  // 세무 실무 모듈(1.0): 홈택스 세목별 신고 절차 도움말(이 PC 안의 정리본, AI로 보내지 않음)
+  handle('help:list', () => (M.enabled(mods, 'tax') ? { ok: true, items: HELP.list(), source: HELP.SOURCE } : { ok: false, message: '세무 실무 모듈이 꺼져 있어요. 설정 > 모듈에서 켜 주세요.' }));
+  handle('help:get', (id) => {
+    if (!M.enabled(mods, 'tax')) return { ok: false, message: '세무 실무 모듈이 꺼져 있어요.' };
+    const h = HELP.get(String(id || ''));
+    return h ? { ok: true, ...h } : { ok: false, message: '그 세목 도움말이 없어요.' };
+  });
+
   handle('clip:copy', (text) => {
     clipboard.writeText(String(text || '').slice(0, 200000));
     return true;
@@ -860,14 +1035,14 @@ function setupIpc() {
 
 // ---------- 업무 지시함·루틴(0.8.0) ----------
 function routines() {
-  const uid = erpWatcher ? erpWatcher.confirmedUserId() : null;
+  const uid = profileUid();
   if (!uid || !routineCipher || !routineCipher.available()) {
     routineBook = null;
     routineUid = null;
     return null;
   }
   if (routineUid !== uid) {
-    const store = new ProfileStore({ baseDir: app.getPath('userData'), key: profileKey(config.erpSupabaseUrl || config.erpUrl, uid), cipher: routineCipher });
+    const store = new ProfileStore({ baseDir: app.getPath('userData'), key: profileKey(profileBase(), uid), cipher: routineCipher });
     routineBook = new RoutineBook({ load: () => store.read('routines', () => null), save: (d) => store.write('routines', d) });
     routineUid = uid;
   }
@@ -875,14 +1050,14 @@ function routines() {
 }
 // ---------- AI 도우미 작업(0.9.0) ----------
 function tasksBook() {
-  const uid = erpWatcher ? erpWatcher.confirmedUserId() : null;
+  const uid = profileUid();
   if (!uid || !routineCipher || !routineCipher.available()) {
     taskBook = null;
     taskUid = null;
     return null;
   }
   if (taskUid !== uid) {
-    const store = new ProfileStore({ baseDir: app.getPath('userData'), key: profileKey(config.erpSupabaseUrl || config.erpUrl, uid), cipher: routineCipher });
+    const store = new ProfileStore({ baseDir: app.getPath('userData'), key: profileKey(profileBase(), uid), cipher: routineCipher });
     taskBook = new TaskBook({ load: () => store.read('tasks', () => null), save: (d) => store.write('tasks', d) });
     taskUid = uid;
   }
@@ -890,7 +1065,7 @@ function tasksBook() {
 }
 function taskCall(fn) {
   const b = tasksBook();
-  if (!b) return { ok: false, message: 'ERP에 로그인하면 작업이 저장돼요. 지금 대화는 이 창에만 남아요.' };
+  if (!b) return { ok: false, message: erpOn() ? 'ERP에 로그인하면 작업이 저장돼요. 지금 대화는 이 창에만 남아요.' : '본인 확인(Windows Hello)을 마치면 작업이 이 PC에 저장돼요. 지금 대화는 이 창에만 남아요.' };
   try {
     return { ok: true, data: fn(b) };
   } catch (err) {
@@ -901,7 +1076,7 @@ function taskCall(fn) {
 function routinesState() {
   const b = routines();
   if (!b) {
-    const msg = !erpConfirmed() ? 'ERP에 로그인하면 지시함을 쓸 수 있어요. 지시와 루틴은 ERP 사용자별로 이 PC에만 저장돼요.' : '이 PC에서는 암호화 저장을 쓸 수 없어 지시함을 쓸 수 없어요.';
+    const msg = !profileUid() ? (erpOn() ? 'ERP에 로그인하면 지시함을 쓸 수 있어요. 지시와 루틴은 ERP 사용자별로 이 PC에만 저장돼요.' : '본인 확인(Windows Hello)을 마치면 지시함을 쓸 수 있어요. 지시와 루틴은 이 PC 사용자별로 암호화해 저장돼요.') : '이 PC에서는 암호화 저장을 쓸 수 없어 지시함을 쓸 수 없어요.';
     return { ok: false, message: msg };
   }
   return { ok: true, ...b.snapshot(), running: routineRunning ? { id: routineRunning.id, name: routineRunning.name, step: routineRunning.step, total: routineRunning.total } : null };
@@ -1054,6 +1229,8 @@ function agentDeps() {
 }
 
 const savedFiles = new Set();
+const smokeErrors = []; // 연기 시험 때 셸 화면 오류
+const lastDocs = new Map(); // 끌어다 놓은 문서 결과(이번 실행, 메모리에만)
 async function saveXlsx(tables, title, kind, skipped) {
   const dir = kind === 'erp' ? path.join(app.getPath('documents'), 'ERP') : app.getPath('downloads');
   fs.mkdirSync(dir, { recursive: true });
@@ -1134,6 +1311,18 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     config = loadConfig();
+    mods = M.load(app.getPath('userData'));
+    // 시험·개발용: ERPAI_MODULES="erp=0,docs=1"처럼 이번 실행만 덮어쓰기(설치본에서는 쓰지 않음)
+    if (!app.isPackaged && process.env.ERPAI_MODULES) {
+      const o = {};
+      for (const kv of String(process.env.ERPAI_MODULES).split(',')) { const [k, v] = kv.split('='); if (k) o[k.trim()] = v !== '0'; }
+      mods = M.normalize({ ...mods, ...o });
+    }
+    const noticeFile = path.join(app.getPath('userData'), 'ai-notice.json');
+    aiGate = new AiGate({
+      load: () => JSON.parse(fs.readFileSync(noticeFile, 'utf8')),
+      save: (d) => fs.writeFileSync(noticeFile, JSON.stringify(d)),
+    });
     vault = new VaultService({
       baseDir: app.getPath('userData'),
       config,
@@ -1141,6 +1330,7 @@ if (!app.requestSingleInstanceLock()) {
       cipher: makeSafeStorageCipher(safeStorage, { allowWeak: !app.isPackaged && process.env.ERPAI_ALLOW_WEAK_CRYPTO === '1' }),
       getSession: () => (erpWatcher ? erpWatcher.session : null),
     });
+    if (!erpOn()) vault.loginHint = '본인 확인(Windows Hello)을 마치면 이 PC 사용자의 북마크와 비밀번호 보관함을 쓸 수 있어요.';
     routineCipher = makeSafeStorageCipher(safeStorage, { allowWeak: !app.isPackaged && process.env.ERPAI_ALLOW_WEAK_CRYPTO === '1' });
     setInterval(routineTick, 30000);
     chatgpt = new ChatGptLink({
@@ -1152,6 +1342,18 @@ if (!app.requestSingleInstanceLock()) {
     setupIpc();
     setupMenu();
     createWindow();
+    // 개발 중 연기 시험(설치본에서는 쓰지 않음): 창을 띄운 뒤 탭 상태를 찍고 끝낸다
+    if (!app.isPackaged && process.env.ERPAI_SMOKE) {
+      setTimeout(async () => {
+        const out = { modules: mods, erpTab: !!(tabs && tabs.erp()), tabs: tabs ? Array.from(tabs.tabs.values()).map((t) => t.kind) : [], erpWatcher: !!erpWatcher, guard: guard ? guard.state() : null, profile: profileState() };
+        if (process.env.ERPAI_SMOKE === 'local') { out.confirm = await confirmLocal(); out.profileAfter = profileState(); out.tasks = !!tasksBook(); out.vault = vault.status(); }
+        out.shellErrors = smokeErrors;
+        out.shellCheck = await shellView.webContents.executeJavaScript("({ noErp: document.body.classList.contains('no-erp'), logoutHidden: getComputedStyle(document.getElementById('logout')).display === 'none', who: document.getElementById('erp-who').textContent, modBtn: !!document.getElementById('modules-btn') })").catch((err) => String(err));
+        out.gate = await askVia({ module: 'docs', mode: 'summarize', page: { title: 't', text: 'x' } });
+        console.log('SMOKE ' + JSON.stringify(out));
+        app.exit(0);
+      }, Number(process.env.ERPAI_SMOKE_MS) || 4000);
+    }
   });
 
   app.on('window-all-closed', () => app.quit());

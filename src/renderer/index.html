@@ -25,10 +25,11 @@
       <span id="erp-who" class="who" title="ERP에 로그인한 사람과 지금 고른 회사"></span>
       <button id="start-tabs" class="ghost" title="구글을 새 탭으로 열기(이미 있으면 그 탭으로). 오른쪽 단추로 누르면 시작할 때 열지 정해요">구글</button>
       <button id="guard-btn" class="ghost" title="자리 비움·다시 로그인 때 로그인 상태를 지키는 방법 (Ctrl+Shift+L 지금 잠그기)">🔒 보호</button>
-      <button id="logout" class="ghost" title="이 브라우저에 저장된 ERP 로그인 정보 지우기">ERP 로그아웃</button>
-      <span id="ai-quota" class="quota" hidden title="이번 달 ERP AI 남은 사용량(회사별 한도). 회사가 연결한 내 AI 계정이나 운영자 계정으로 쓰면 보이지 않아요"></span>
-      <button id="split-shrink" class="ghost" hidden title="왼쪽 ERP를 좁은 띠로 접어 오른쪽 웹을 넓게 봐요. 다시 누르거나 띠를 누르면 펴져요">◂ ERP 접기</button>
-      <button id="split-btn" class="ghost" title="화면 2분할: 왼쪽 ERP, 오른쪽 일반 탭(웹만) (Ctrl+Shift+D). 탭을 창 밖으로 끌면 새 창으로 떼어 낼 수 있어요">◫ 2분할</button>
+      <button id="logout" class="ghost erp-only" title="이 브라우저에 저장된 ERP 로그인 정보 지우기">ERP 로그아웃</button>
+      <span id="ai-quota" class="quota erp-only" hidden title="이번 달 ERP AI 남은 사용량(회사별 한도). 회사가 연결한 내 AI 계정이나 운영자 계정으로 쓰면 보이지 않아요"></span>
+      <button id="split-shrink" class="ghost erp-only" hidden title="왼쪽 ERP를 좁은 띠로 접어 오른쪽 웹을 넓게 봐요. 다시 누르거나 띠를 누르면 펴져요">◂ ERP 접기</button>
+      <button id="split-btn" class="ghost erp-only" title="화면 2분할: 왼쪽 ERP, 오른쪽 일반 탭(웹만) (Ctrl+Shift+D). 탭을 창 밖으로 끌면 새 창으로 떼어 낼 수 있어요">◫ 2분할</button>
+      <button id="modules-btn" class="ghost" title="모듈 켜고 끄기(ERP·회계, 일반 업무, 세무 실무)와 이 PC 사용자 본인 확인">⚙ 모듈</button>
       <button id="toggle-sidebar" class="ai-toggle" title="AI 옆 창 (Ctrl+Shift+A)">✦ AI</button>
     </div>
     <!-- 북마크 줄(0.6.3, 0.6.6): 주소 줄 바로 아래 왼쪽 끝부터 오른쪽 끝까지 한 줄. 북마크·폴더는 여기 한 곳에만 -->
@@ -115,12 +116,12 @@
     <section id="pane-ask" class="pane">
       <div class="side-actions" hidden>
         <button id="summarize" class="chip" title="지금 탭의 글을 AI가 요약합니다">이 페이지 요약</button>
-        <button id="explain" class="chip" title="ERP 탭 화면을 AI가 설명합니다">ERP 화면 설명</button>
-        <button id="compare" class="chip" title="앞에 띄운 일반 탭과 ERP 탭 화면을 AI가 맞춰 봅니다. 아래 칸에 무엇을 볼지 적으면 그 기준으로 비교합니다">웹 ↔ ERP 비교</button>
+        <button id="explain" class="chip erp-only" title="ERP 탭 화면을 AI가 설명합니다">ERP 화면 설명</button>
+        <button id="compare" class="chip erp-only" title="앞에 띄운 일반 탭과 ERP 탭 화면을 AI가 맞춰 봅니다. 아래 칸에 무엇을 볼지 적으면 그 기준으로 비교합니다">웹 ↔ ERP 비교</button>
         <button id="excel" class="chip" title="지금 탭의 표를 이 PC에 엑셀 파일로 저장합니다. AI로 보내지 않습니다">표 → 엑셀</button>
-        <button id="reconcile" class="chip" title="ERP 탭 화면에 걸린 자료 연결 규칙(급여 계정 = 급여대장 같은 R1~R20)을 AI가 화면 숫자로 맞춰 봅니다">연결 점검</button>
+        <button id="reconcile" class="chip erp-only" title="ERP 탭 화면에 걸린 자료 연결 규칙(급여 계정 = 급여대장 같은 R1~R20)을 AI가 화면 숫자로 맞춰 봅니다">연결 점검</button>
         <button id="asset-tax" class="chip" title="양도소득세·상속세·증여세를 한 메뉴에서 골라 홈택스 메뉴 경로, 신고 기한, 화면 단계, 첨부서류를 봅니다">양도·상속·증여</button>
-        <button id="tax-guide" class="chip" title="홈택스·위택스 세목별 신고 메뉴 경로와 화면 단계를 보여 줍니다. 제출·납부·전자서명은 직접 하셔야 해요">신고 안내</button>
+        <button id="tax-guide" class="chip tax-only" title="홈택스·위택스 세목별 신고 메뉴 경로와 화면 단계를 보여 줍니다. 제출·납부·전자서명은 직접 하셔야 해요">신고 안내</button>
       </div>
       <div id="log"></div>
       <div id="task-empty" class="task-empty">
@@ -152,6 +153,16 @@
       </form>
     </section>
 
+    <!-- 코어와 모듈(1.0) -->
+    <section id="pane-modules" class="pane" hidden>
+      <div class="pane-head"><button id="mod-back" class="link">← 작업으로</button><b>⚙ 모듈</b></div>
+      <div class="mod-body">
+        <div id="mod-profile" class="mod-profile"></div>
+        <p class="rt-hint">코어(탭·2분할·AI 옆 창·보관함·보호·지시함·문서 끌어다 넣기)는 늘 켜져 있어요. 업무별 기능은 모듈로 켜고 꺼요. 설정은 이 PC에만 저장돼요.</p>
+        <ul id="mod-list" class="mod-list"></ul>
+        <p class="rt-hint">AI는 어느 모듈에서 쓰든 같은 확인을 거쳐요: 처음 쓸 때 생성형 AI 사용 안내, 회사의 국외 처리 동의(ERP AI 설정), 주민·카드번호 가리기.</p>
+      </div>
+    </section>
     <!-- 로그인 상태 보호 설정 -->
     <section id="pane-guard" class="pane" hidden>
       <div class="guard-head">
@@ -265,7 +276,9 @@
     </section>
   </aside>
 
+  <div id="drop-hint" hidden><div>여기에 놓으면 이 PC 안에서 읽어 요약과 표를 만들어요<br /><small>엑셀(.xlsx)·워드(.docx)·PDF·글(.txt·.csv) · AI로 보내지 않아요</small></div></div>
   <div id="toast" hidden></div>
   <script src="shell.js"></script>
+  <script src="core-modules.js"></script>
 </body>
 </html>

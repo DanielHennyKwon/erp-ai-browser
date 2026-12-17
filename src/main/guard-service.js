@@ -71,7 +71,12 @@ class GuardService {
 
   policy() {
     const role = this.role();
-    return G.effectivePolicy(G.policyFor(this.settings, role), this.settings.sharedPc, role);
+    const pol = G.effectivePolicy(G.policyFor(this.settings, role), this.settings.sharedPc, role);
+    return this.d.erpEnabled && !this.d.erpEnabled() ? G.noErpPolicy(pol) : pol;
+  }
+
+  erpOff() {
+    return !!(this.d.erpEnabled && !this.d.erpEnabled());
   }
 
   start(intervalMs = 15000) {
@@ -101,6 +106,7 @@ class GuardService {
       askShared: this.settings.sharedPc === null,
       awayDeadline: this.awayDeadline,
       graceSec: G.SHARED_GRACE_SEC,
+      erpOff: this.erpOff(),
     };
   }
 
@@ -249,6 +255,14 @@ class GuardService {
     if (!this.locked) return { ok: true };
     if (this.lockMode === 'erp') return { ok: false, message: 'ERP에 다시 로그인하면 잠금이 풀려요.' };
     const pol = this.policy();
+    if (method === 'erp' && this.erpOff()) {
+      // ERP 없이 쓸 때(1.0): Windows Hello·보관함 비밀번호가 없으면 일반 탭 로그인과 이 PC 사용자 프로필을 닫고 연다
+      this.d.stopAgent();
+      await this.d.clearErp();
+      await this.d.clearWeb();
+      this._unlock('일반 탭 로그인을 지우고 보관함·작업을 닫은 뒤 열었어요.');
+      return { ok: true };
+    }
     if (method === 'erp' || pol.unlock === 'erp_relogin') return this.toErpRelogin();
     if (method === 'pin') {
       const r = this.d.pinCheck(String(pin || ''));
@@ -268,7 +282,7 @@ class GuardService {
     if (r.status === 'unavailable') {
       this.helloAvail = false;
       this._emit();
-      return { ok: false, fallback: this.d.hasPin() ? 'pin' : 'erp', message: this.d.hasPin() ? 'Windows Hello를 쓸 수 없어요. 보관함 비밀번호로 열어 주세요.' : 'Windows Hello를 쓸 수 없어요. ERP에 다시 로그인해서 열어 주세요.' };
+      return { ok: false, fallback: this.d.hasPin() ? 'pin' : 'erp', message: this.d.hasPin() ? 'Windows Hello를 쓸 수 없어요. 보관함 비밀번호로 열어 주세요.' : this.erpOff() ? 'Windows Hello를 쓸 수 없어요. [로그인 지우고 열기]로 일반 탭 로그인을 지운 뒤 열 수 있어요.' : 'Windows Hello를 쓸 수 없어요. ERP에 다시 로그인해서 열어 주세요.' };
     }
     return { ok: false, message: r.status === 'canceled' ? '확인을 취소했어요.' : 'Windows 확인을 마치지 못했어요.' };
   }
