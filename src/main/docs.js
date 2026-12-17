@@ -304,9 +304,10 @@ async function readPdf(buf) {
     disableFontFace: true,
     useSystemFonts: false,
     enableXfa: false,
-    cMapUrl: path.join(root, 'cmaps') + path.sep,
+    // pdf.js는 끝이 '/'인 경로만 받는다(Windows의 '\\'는 '/'로 바꿈)
+    cMapUrl: `${path.join(root, 'cmaps').replace(/\\/g, '/')}/`,
     cMapPacked: true,
-    standardFontDataUrl: path.join(root, 'standard_fonts') + path.sep,
+    standardFontDataUrl: `${path.join(root, 'standard_fonts').replace(/\\/g, '/')}/`,
     verbosity: 0,
   });
   let doc;
