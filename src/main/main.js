@@ -1366,6 +1366,9 @@ if (!app.requestSingleInstanceLock()) {
             fs.writeFileSync(`${process.env.ERPAI_SMOKE_SHOT}-${step}.png`, img.toPNG());
           }
         }
+        if (process.env.ERPAI_SMOKE_ASK) {
+          out.askUi = await shellView.webContents.executeJavaScript("(async () => { await ask({ mode: 'chat', question: '안녕' }, '안녕'); const n = document.querySelector('.msg.notice'); return n ? n.innerText.slice(0, 160) : document.getElementById('log').innerText.slice(-200); })()").catch((err) => String(err));
+        }
         out.shellErrors = smokeErrors;
         out.shellCheck = await shellView.webContents.executeJavaScript("({ noErp: document.body.classList.contains('no-erp'), logoutHidden: getComputedStyle(document.getElementById('logout')).display === 'none', who: document.getElementById('erp-who').textContent, modBtn: !!document.getElementById('modules-btn') })").catch((err) => String(err));
         out.gate = await askVia({ module: 'docs', mode: 'summarize', page: { title: 't', text: 'x' } });

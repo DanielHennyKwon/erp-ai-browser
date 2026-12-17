@@ -97,3 +97,26 @@ test('다른 오류(한도·서버 오류)는 막아 두지 않음', () => {
 test('고지 문구에 자료 가리기 안내가 들어 있음', () => {
   assert.ok(NOTICE_LINES.some((l) => /주민/.test(l) && /카드/.test(l)));
 });
+
+test('AI로 가는 길은 하나: 모든 모듈의 요청이 askVia → AI 문을 지남(코드 구조 확인)', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  // 서버로 보내는 askAI와 ChatGPT 묻기는 askViaRaw 안에서만
+  const raw = main.slice(main.indexOf('async function askViaRaw('), main.indexOf('// ---------- 이 PC 사용자 프로필'));
+  assert.equal((main.match(/\baskAI\(/g) || []).length, 1);
+  assert.ok(raw.includes('askAI('));
+  assert.equal((main.match(/chatgpt\.ask\(/g) || []).length, 1);
+  assert.ok(raw.includes('chatgpt.ask('));
+  assert.equal((main.match(/askViaRaw\(/g) || []).length, 2, '정의 하나 + askVia에서 부르는 곳 하나');
+  const via = main.slice(main.indexOf('async function askVia('), main.indexOf('async function askViaRaw('));
+  assert.ok(via.indexOf('aiGate.before') < via.indexOf('askViaRaw('), '보내기 전에 문');
+  assert.ok(via.includes('aiGate.after'), '받은 뒤 동의 막힘 기록');
+  // 모듈별 들어오는 곳: 물어보기·ERP 설명/비교/점검·홈택스 단계(ai:ask), 문서(docs:ai), 맡기기·루틴(agentDeps), 지시함 세트
+  for (const tag of ["handle('ai:ask'", "handle('docs:ai'", 'function agentDeps(', 'async function runRoutineSet(']) {
+    const at = main.indexOf(tag);
+    assert.ok(at > 0, tag);
+  }
+  assert.ok(/module: 'docs'/.test(main) && /want === 'tax_step' \? 'tax'/.test(main), '문서·세무 요청은 모듈 이름을 달고 감');
+  assert.ok(/handle\('agent:start'[\s\S]{0,600}aiGate\.before/.test(main), '맡기기는 시작 전에도 문');
+});

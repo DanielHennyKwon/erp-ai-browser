@@ -75,6 +75,7 @@ async function askAI(config, request, erpWebContents, companyId) {
         page: { url: page.url || '', title: page.title || '', text: page.text || '' },
         ...(erpPage ? { erp_page: { url: erpPage.url || '', title: erpPage.title || '', text: erpPage.text || '' } } : {}),
         company_id: companyId || session.company || null,
+        module: request.module || null, // 1.0: 어느 모듈의 요청인지(서버가 모르면 무시)
         client: CLIENT,
       }),
       signal: controller.signal,
