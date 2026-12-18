@@ -214,8 +214,56 @@ api.onErpSession((info) => {
   // 양도·상속·증여 메뉴는 ERP 로그인이 확인된 뒤에만 보인다(0.6.4)
   $('asset-tax').hidden = !info.confirmed;
   if (!info.confirmed) for (const b of document.querySelectorAll('.msg.guide.asset')) b.remove();
+  fundOk = !!info.fund;
+  applyFundChip();
 });
 $('asset-tax').hidden = true;
+
+// 투자·운용(2026-12-18 초안): 회사 ERP에 투자·운용 메뉴가 있고 업종이 투자·자산운용일 때만 보인다. 다른 회사로 바뀌면 흔적 없이 지운다.
+let fundOk = false;
+function applyFundChip() {
+  const on = fundOk && (!window.moduleOn || window.moduleOn('fund'));
+  $('fund-menu').hidden = !on;
+  if (!on) for (const b of document.querySelectorAll('.msg.guide.fund')) b.remove();
+}
+api.onModules(() => setTimeout(applyFundChip, 0)); // 모듈 화면에서 끄고 켤 때
+$('fund-menu').hidden = true;
+async function showFund() {
+  const m = await api.fundMenu();
+  if (!m || !m.ok) { addMsg('note', (m && m.message) || '이 회사 ERP에는 투자·운용 메뉴가 없어요.'); return; }
+  for (const b of document.querySelectorAll('.msg.guide.fund')) b.remove();
+  const box = el('div', 'msg guide fund md');
+  box.appendChild(el('div', 'guide-title', m.title));
+  const list = el('div', 'fund-tabs');
+  for (const t of m.tabs) {
+    const b = el('button', 'asset-tax-btn' + (t.id === m.tab ? ' on' : ''));
+    b.appendChild(el('b', '', t.name));
+    b.appendChild(el('span', '', t.help));
+    b.title = `ERP에서 투자·운용 > ${t.name} 열기`;
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      const r = await api.fundOpen(t.id).catch((err) => ({ ok: false, message: String(err && err.message || err) }));
+      b.disabled = false;
+      if (!r.ok) { toast(r.message || '열지 못했어요'); return; }
+      for (const x of list.children) x.classList.toggle('on', x === b);
+    });
+    list.appendChild(b);
+  }
+  box.appendChild(list);
+  const act = el('div', 'guide-row');
+  const ex = el('button', 'primary', '이 화면 설명');
+  ex.title = 'ERP 탭에 띄운 투자·운용 화면을 AI가 설명해요(숫자는 ERP 계산 그대로)';
+  ex.addEventListener('click', () => $('explain').click());
+  const ck = el('button', '', '연결 점검 (F1~F5)');
+  ck.title = m.rules.map((r) => `${r.id} ${r.name}`).join('\n');
+  ck.addEventListener('click', () => $('reconcile').click());
+  act.append(ex, ck);
+  box.appendChild(act);
+  box.appendChild(el('div', 'why', m.note));
+  $('log').appendChild(box);
+  box.scrollIntoView({ block: 'start' });
+}
+$('fund-menu').addEventListener('click', () => showFund().catch((err) => addMsg('note', `오류: ${err.message || err}`)));
 
 // 2.0: 위쪽 AI 표시는 지금 쓰는 AI(회사 키로 PC에서 바로, 또는 옛 연결의 ERP 서버 AI)
 const AI_NAMES = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', erp_server: 'ERP 서버 AI' };
@@ -1921,6 +1969,10 @@ $('plus-btn').addEventListener('click', () => {
     m.appendChild(menuItem('홈택스 신고 절차 도움말 (세목 6개)', () => { hideMenus(); window.showHometaxHelp && window.showHometaxHelp(); }));
     m.appendChild(menuItem('신고 안내 (홈택스·위택스)', click('tax-guide')));
     if (on('erp') && !$('asset-tax').hidden) m.appendChild(menuItem('양도·상속·증여', click('asset-tax')));
+  }
+  if (on('erp') && !$('fund-menu').hidden) {
+    m.appendChild(el('div', 'mi-sep'));
+    m.appendChild(menuItem('투자·운용 (펀드·출자자·관리보수·미수 보수·투자자산)', click('fund-menu')));
   }
   m.appendChild(el('div', 'mi-sep'));
   m.appendChild(menuItem('📋 지시함 (마디·세트·루틴)', () => { hideMenus(); showPane('routines'); }));

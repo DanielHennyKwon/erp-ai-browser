@@ -88,6 +88,7 @@ async function renderModulesPane() {
     lab.appendChild(el('span', '', m.name));
     if (m.always) lab.appendChild(el('span', 'mod-tag', '늘 켜짐'));
     else if (m.restart) lab.appendChild(el('span', 'mod-tag', '바꾸면 다시 시작'));
+    else if (m.industry) lab.appendChild(el('span', 'mod-tag', '이 회사 업종')); // 업종 묶음 모듈(2026-12-18 초안)
     li.appendChild(lab);
     li.appendChild(el('div', 'mod-desc', m.desc));
     ul.appendChild(li);
