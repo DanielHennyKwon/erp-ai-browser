@@ -270,6 +270,17 @@ function renderSafe(st) {
   $('safe-folder').hidden = !(s.ok && s.created);
   $('safe-anchor-row').hidden = !(s.ok && s.created);
   $('safe-anchor').checked = !!s.anchorOn;
+  $('safe-staff-row').hidden = !(s.ok && s.owner && s.created);
+  $('safe-staff').checked = !!s.staffCopies;
+  // 직원 PC: 대표가 올린 잠긴 사본을 보관만(열 수 없음)
+  const cp = s.copy || {};
+  $('safe-copy').hidden = !(s.ok && !s.owner);
+  if (s.ok && !s.owner) {
+    const size = cp.bytes ? `${(cp.bytes / 1048576).toFixed(1)}MB` : '0MB';
+    const head = cp.chains ? `이 PC에 장부 금고 사본 ${cp.files}개 파일(${size}) 보관 중 · 마지막 받음 ${new Date(cp.last).toLocaleString()}` : '이 PC에 보관 중인 장부 금고 사본이 없어요(대표가 켜면 로그인할 때 받아요).';
+    const lc = s.copyLast && !s.copyLast.ok ? `받지 못했어요: ${s.copyLast.message}` : '';
+    setMsg('safe-copy-msg', [head, '이 사본은 대표의 복구 문구로만 열려서 이 PC에서는 내용을 볼 수 없어요. 대표 PC를 잃었을 때 되살리는 데 써요.', lc].filter(Boolean).join('\n'), lc ? 'bad' : '');
+  }
   if (!s.ok) {
     $('safe-now').textContent = '쓸 수 없음';
     setMsg('safe-msg', s.message || '');
@@ -278,9 +289,28 @@ function renderSafe(st) {
   const n = (s.chains || []).reduce((a, c) => a + (Number(c.lastSeq) || 0), 0);
   $('safe-now').textContent = s.unlocked ? `기록 ${n.toLocaleString()}개 보관` : s.created ? '잠김' : '아직 없음';
   const last = s.last ? (s.last.ok ? `마지막 백업: ${new Date(s.last.at).toLocaleString()} · 새 기록 ${s.last.added}개 · 사슬 검사 통과` : `마지막 백업이 멈췄어요: ${s.last.message}`) : '';
+  const cpl = s.owner && s.copyLast ? (s.copyLast.ok ? (s.copyLast.on ? `직원 PC 사본: 회사 저장소에 올림(새 파일 ${s.copyLast.uploaded}개)` : '직원 PC 사본: 꺼짐(회사 저장소 사본 지움)') : `직원 PC 사본을 올리지 못했어요: ${s.copyLast.message}`) : '';
   const anc = s.anchorOn && s.anchorLast ? (s.anchorLast.ok ? `공개 타임스탬프: ${new Date(s.anchorLast.at).toLocaleString()} · 사슬 ${s.anchorLast.done}개 고정(몇 시간 뒤 비트코인 블록에 묶여요, 금고 폴더 anchors)` : `공개 타임스탬프를 보내지 못했어요(다음 백업 때 다시): ${s.anchorLast.message}`) : '';
-  setMsg('safe-msg', [!s.owner ? '장부 금고는 회사 대표가 ERP에 로그인했을 때 써요.' : '', s.unlocked ? `폴더: ${s.dir}` : '', last, anc].filter(Boolean).join('\n'), s.last && !s.last.ok ? 'bad' : '');
+  setMsg('safe-msg', [!s.owner ? '장부 금고는 회사 대표가 ERP에 로그인했을 때 써요.' : '', s.unlocked ? `폴더: ${s.dir}` : '', last, anc, cpl].filter(Boolean).join('\n'), s.last && !s.last.ok ? 'bad' : '');
 }
+$('safe-staff').addEventListener('change', async () => {
+  const on = $('safe-staff').checked;
+  if (!on && !confirm('직원 PC 사본을 끄면 회사 저장소와 직원 PC의 사본이 지워져요. 대표 PC 금고는 그대로예요. 끌까요?')) {
+    $('safe-staff').checked = true;
+    return;
+  }
+  const r = await api.safeStaffCopies(on);
+  if (r && r.ok) renderSafe(r.state);
+  else {
+    $('safe-staff').checked = !on;
+    setMsg('safe-msg', (r && r.message) || '', 'bad');
+  }
+});
+$('safe-copy-sync').addEventListener('click', async () => {
+  setMsg('safe-copy-msg', '사본을 받는 중…');
+  await api.safeCopySync();
+});
+$('safe-copy-folder').addEventListener('click', () => api.safeOpenCopyFolder());
 $('safe-anchor').addEventListener('change', async () => {
   const r = await api.safeAnchor($('safe-anchor').checked);
   if (r && r.ok) renderSafe(r.state);

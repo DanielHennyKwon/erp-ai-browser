@@ -194,6 +194,21 @@ function openSegment(key, buf) {
   return { header, entries };
 }
 
+// 파기 기록(op 'redact', 내용 {seq})이 가리키는 앞 기록 번호들. 이 PC 사본에서도 그 내용을 빼야 한다
+function redactTargets(entries) {
+  const out = [];
+  for (const e of entries || []) {
+    if (e.op !== 'redact' || e.row_text == null) continue;
+    try {
+      const n = Number(JSON.parse(e.row_text).seq);
+      if (Number.isSafeInteger(n) && n > 0) out.push(n);
+    } catch {
+      /* 형식이 다르면 건너뜀 */
+    }
+  }
+  return out;
+}
+
 // ---------- 시점 되살리기(이 PC에서, DB 없이) ----------
 // entries(복호화한 사슬)로 at_us 시점에 한 표가 어떤 모습이었는지. DB의 vault_rows_at과 같은 규칙.
 function stateAt(entries, tbl, atUs = Number.MAX_SAFE_INTEGER) {
@@ -266,7 +281,7 @@ class LedgerSafe {
     if (!this.keyMatches(key)) return { ok: false, message: '금고 키가 맞지 않아요' };
     const t = this.tail(chain);
     const fresh = entries.filter((e) => Number(e.seq) > Number(t.lastSeq));
-    if (!fresh.length) return { ok: true, added: 0, ...t };
+    if (!fresh.length) return { ok: true, added: 0, redacts: [], ...t };
     const v = verifyEntries(fresh, t.head);
     if (!v.ok) return { ok: false, message: `DB의 사슬이 금고와 이어지지 않아요(seq ${v.brokenAt}: ${v.why}). 누가 DB 기록을 고쳤을 수 있어요. 이번 사본은 저장하지 않았어요.`, brokenAt: v.brokenAt };
     const from = fresh[0].seq;
@@ -278,7 +293,7 @@ class LedgerSafe {
     this.fs.writeFileSync(tmp, sealSegment(key, header, fresh), { mode: 0o600 });
     this.fs.renameSync(tmp, file);
     this.fs.appendFileSync(path.join(this.dir, 'heads.log'), `${JSON.stringify({ chain, seq: v.lastSeq, head: v.head, at: header.at })}\n`);
-    return { ok: true, added: fresh.length, lastSeq: v.lastSeq, head: v.head, segments: t.segments + 1 };
+    return { ok: true, added: fresh.length, redacts: redactTargets(fresh), lastSeq: v.lastSeq, head: v.head, segments: t.segments + 1 };
   }
 
   // 전부 열어 이어 붙이고 처음부터 다시 검사(복원 전에)
@@ -326,17 +341,19 @@ async function listChains({ fetchImpl = fetch, supabaseUrl, publishableKey, toke
 // 사슬 하나를 끝까지 가져와 금고에 덧붙인다
 async function backupChain({ safe, key, chain, pull }) {
   let total = 0;
+  const redacts = [];
   for (let i = 0; i < 200; i++) {
     const t = safe.tail(chain);
     const r = await pull(chain, t.lastSeq);
-    if (!r.ok) return { ...r, added: total };
-    if (!r.rows.length) return { ok: true, added: total, ...safe.tail(chain) };
+    if (!r.ok) return { ...r, added: total, redacts };
+    if (!r.rows.length) return { ok: true, added: total, redacts, ...safe.tail(chain) };
     const a = safe.append(chain, key, r.rows);
-    if (!a.ok) return { ...a, added: total };
+    if (!a.ok) return { ...a, added: total, redacts };
     total += a.added;
-    if (!a.added) return { ok: true, added: total, ...safe.tail(chain) }; // 더 새것이 없으면 끝
+    redacts.push(...(a.redacts || []));
+    if (!a.added) return { ok: true, added: total, redacts, ...safe.tail(chain) }; // 더 새것이 없으면 끝
   }
-  return { ok: true, added: total, ...safe.tail(chain) };
+  return { ok: true, added: total, redacts, ...safe.tail(chain) };
 }
 
-module.exports = { ZERO, sha256, entryHash, verifyEntries, newPhrase, encodePhrase, decodePhrase, splitSecret, combineShares, deriveKey, keyCheck, sealSegment, openSegment, readHeader, stateAt, LedgerSafe, pullSince, listChains, backupChain, toB32, fromB32 };
+module.exports = { ZERO, sha256, entryHash, verifyEntries, newPhrase, encodePhrase, decodePhrase, splitSecret, combineShares, deriveKey, keyCheck, sealSegment, openSegment, readHeader, stateAt, redactTargets, LedgerSafe, pullSince, listChains, backupChain, toB32, fromB32 };

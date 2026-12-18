@@ -205,7 +205,7 @@
         </details>
         <!-- 장부 금고(2.0): 지울 수 없는 변경 사슬을 대표 PC에 암호화 사본으로, 어느 시점이든 되살림 -->
         <details id="safe-sec" class="rt-sec set-sec">
-          <summary>장부 금고 (대표만) <span id="safe-now" class="rt-count"></span></summary>
+          <summary>장부 금고 <span id="safe-now" class="rt-count"></span></summary>
           <p class="rt-hint">회사 ERP의 모든 넣기·고치기·지우기가 지울 수 없는 사슬로 남아요. 대표 PC가 그 사슬을 대표만 아는 복구 문구로 암호화해 문서 폴더에 쌓아, DB가 망가져도 어느 시점으로든 되살릴 수 있어요. 운영사는 문구도 자료도 몰라요.</p>
           <div id="safe-msg" class="set-msg"></div>
           <div id="safe-create" hidden>
@@ -225,7 +225,12 @@
             <div class="rt-row"><button id="safe-unlock" type="button">문구로 열기</button></div>
           </div>
           <label id="safe-anchor-row" class="set-check" hidden><input id="safe-anchor" type="checkbox" /> 사슬 끝 지문을 하루 한 번 비트코인 공개 타임스탬프(OpenTimestamps)에 고정 · 지문 32바이트만 보내고 장부 내용은 안 나가요</label>
+          <label id="safe-staff-row" class="set-check" hidden><input id="safe-staff" type="checkbox" /> 직원 PC에도 암호화 사본 보관 · 대표 복구 문구로만 열려 직원은 내용을 볼 수 없어요. 끄면 직원 PC 사본도 지워져요</label>
           <div class="rt-row"><button id="safe-backup" type="button">지금 백업</button><button id="safe-folder" type="button" class="link">금고 폴더 열기</button></div>
+          <div id="safe-copy" hidden>
+            <div id="safe-copy-msg" class="set-msg"></div>
+            <div class="rt-row"><button id="safe-copy-sync" type="button">사본 지금 받기</button><button id="safe-copy-folder" type="button" class="link">사본 폴더 열기</button></div>
+          </div>
         </details>
         <div id="mod-profile" class="mod-profile"></div>
         <p class="rt-hint">코어(탭·2분할·AI 옆 창·보관함·보호·지시함·문서 끌어다 넣기)는 늘 켜져 있어요. 업무별 기능은 모듈로 켜고 꺼요. 설정은 이 PC에만 저장돼요.</p>
