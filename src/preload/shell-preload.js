@@ -127,6 +127,7 @@ contextBridge.exposeInMainWorld('browserApi', {
   guardLock: () => ipcRenderer.invoke('guard:lock'),
   guardUnlock: (method, pin) => ipcRenderer.invoke('guard:unlock', { method: String(method || 'hello'), pin: String(pin || '') }),
   guardClearWeb: () => ipcRenderer.invoke('guard:clear-web'),
+  pcsecOpen: () => ipcRenderer.send('pcsec:open'),
   guardShared: (v) => ipcRenderer.invoke('guard:shared', !!v),
   guardLogoutAll: () => ipcRenderer.invoke('guard:logout-all'),
   splitToggle: () => ipcRenderer.send('split:toggle'),

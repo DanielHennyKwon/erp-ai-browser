@@ -1,0 +1,11 @@
+{
+  "_source": "Microsoft 수명 주기 정책(learn.microsoft.com/lifecycle). 새 판이 나오면 이 파일만 고칩니다.",
+  "_asOf": "2026-12-19",
+  "windows10": { "end": "2025-10-14", "esuConsumerEnd": "2026-10-13", "esuCommercialEnd": "2028-10-10" },
+  "windows11": {
+    "22621": { "name": "22H2", "homePro": "2024-10-08", "enterpriseEdu": "2025-10-14" },
+    "22631": { "name": "23H2", "homePro": "2025-11-11", "enterpriseEdu": "2026-11-10" },
+    "26100": { "name": "24H2", "homePro": "2026-10-13", "enterpriseEdu": "2027-10-12" },
+    "26200": { "name": "25H2", "homePro": "2027-10-12", "enterpriseEdu": "2028-10-10" }
+  }
+}

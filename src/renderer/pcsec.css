@@ -1,0 +1,17 @@
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2129;--quiet:#5b6472;--line:#e3e6eb;--fail:#c62828;--warn:#b26a00;--unknown:#6b6f76;--info:#1f5fae;--pass:#2e7d32}
+@media (prefers-color-scheme:dark){:root{--bg:#15171a;--card:#1e2125;--ink:#e8eaed;--quiet:#a3a9b3;--line:#30353b;--fail:#ef6b6b;--warn:#f0b45a;--unknown:#a0a4aa;--info:#79a9ea;--pass:#6cc070}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:920px;margin:0 auto;padding:24px 16px 64px}h1{font-size:22px;margin:0 0 4px}.sub{color:var(--quiet);margin:0 0 20px}
+.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:20px}.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.tile b{display:block;font-size:24px}.tile.fail b{color:var(--fail)}.tile.warn b{color:var(--warn)}.tile.pass b{color:var(--pass)}.tile.unknown b{color:var(--unknown)}.tile.info b{color:var(--info)}
+.note{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--info);border-radius:8px;padding:10px 14px;margin-bottom:16px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:10px}
+.item header{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.badge{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid currentColor}
+.badge.fail{color:var(--fail)}.badge.warn{color:var(--warn)}.badge.unknown{color:var(--unknown)}.badge.info{color:var(--info)}.badge.pass{color:var(--pass)}
+.id{color:var(--quiet);font-size:12px}.title{font-weight:700}.summary{margin:6px 0 0}.guide{color:var(--quiet);margin:6px 0 0}
+ul.details{margin:6px 0 0;padding-left:18px;color:var(--quiet);font-size:13px;word-break:break-all}
+.fixes{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.primary{border-color:var(--info);color:var(--info);font-weight:700}button:disabled{opacity:.6;cursor:default}
+details.passed summary{cursor:pointer;color:var(--quiet);margin:16px 0 8px}h2{font-size:17px;margin:28px 0 10px}
+.manual li{margin-bottom:6px}.manual small{color:var(--quiet)}footer{color:var(--quiet);font-size:12px;margin-top:28px}
+.bar{position:sticky;top:0;display:flex;gap:12px;align-items:center;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);z-index:1}.bar #state{flex:1;color:var(--quiet)}

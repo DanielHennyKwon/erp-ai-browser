@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "collectedAt": "2026-12-18T23:00:00.000Z",
+  "errors": { "bitlocker": { "kind": "needsAdmin", "message": "Access is denied." } },
+  "env": { "isElevated": false, "userName": "kim", "userSid": "S-1-5-21-111-222-333-1001", "userProfile": "C:\\Users\\kim", "localAppData": "C:\\Users\\kim\\AppData\\Local", "appData": "C:\\Users\\kim\\AppData\\Roaming", "documents": "C:\\Users\\kim\\Documents", "desktop": "C:\\Users\\kim\\Desktop", "sessionName": "Console", "psVersion": "5.1.22621.4391" },
+  "os": { "caption": "Microsoft Windows 10 Pro", "version": "10.0.19045", "build": "19045", "ubr": 5737, "editionId": "Professional", "displayVersion": "22H2", "productType": 1 },
+  "hotfixes": [ { "id": "KB5048652", "installedOn": "2026-07-01" }, { "id": "KB5050000", "installedOn": "2026-08-20" } ],
+  "defender": { "amServiceEnabled": true, "antivirusEnabled": true, "realTimeProtectionEnabled": false, "isTamperProtected": false, "signatureAgeDays": 12, "signatureLastUpdated": "2026-12-06T01:00:00Z" },
+  "defenderPrefs": { "puaProtection": 0, "controlledFolderAccess": 0 },
+  "avProducts": [ { "name": "Windows Defender", "productState": 393472 } ],
+  "firewall": [ { "name": "Domain", "enabled": true }, { "name": "Private", "enabled": false }, { "name": "Public", "enabled": false } ],
+  "bitlocker": null,
+  "uac": { "enableLUA": 1, "consentPromptBehaviorAdmin": 0, "promptOnSecureDesktop": 0, "inactivityTimeoutSecs": null },
+  "localUsers": [
+    { "name": "Administrator", "sid": "S-1-5-21-111-222-333-500", "enabled": true, "passwordRequired": true, "lastLogon": null },
+    { "name": "Guest", "sid": "S-1-5-21-111-222-333-501", "enabled": true, "passwordRequired": false, "lastLogon": null },
+    { "name": "kim", "sid": "S-1-5-21-111-222-333-1001", "enabled": true, "passwordRequired": true, "lastLogon": "2026-12-18" },
+    { "name": "scan", "sid": "S-1-5-21-111-222-333-1002", "enabled": true, "passwordRequired": false, "lastLogon": "2026-11-02" }
+  ],
+  "admins": [ { "name": "PC01\\Administrator", "sid": "S-1-5-21-111-222-333-500", "source": "Local", "objectClass": "User" }, { "name": "PC01\\kim", "sid": "S-1-5-21-111-222-333-1001", "source": "Local", "objectClass": "User" } ],
+  "autologon": { "autoAdminLogon": "1", "hasDefaultPassword": true },
+  "screenLock": { "screenSaveActive": "0", "screenSaverIsSecure": "0", "screenSaveTimeOut": "900" },
+  "rdp": { "fDenyTSConnections": 0, "userAuthentication": 0 },
+  "smb": { "enableSMB1Protocol": true },
+  "shares": [
+    { "name": "ADMIN$", "path": "C:\\Windows", "special": true, "access": null },
+    { "name": "세무자료", "path": "D:\\세무자료", "special": false, "access": [ { "account": "Everyone", "right": "Full", "type": "Allow" } ] },
+    { "name": "<img src=x onerror=alert(1)>", "path": "D:\\scan", "special": false, "access": [ { "account": "BUILTIN\\Users", "right": "Read", "type": "Allow" } ] }
+  ],
+  "installed": [
+    { "name": "WinRAR 6.24 (64-bit)", "version": "6.24.0", "publisher": "win.rar GmbH", "installDate": "20240105" },
+    { "name": "7-Zip 24.09 (x64)", "version": "24.09", "publisher": "Igor Pavlov", "installDate": "20250110" },
+    { "name": "Java 8 Update 202", "version": "8.0.2020.8", "publisher": "Oracle Corporation", "installDate": "20190301" },
+    { "name": "MagicLine4NX", "version": "1.0.0.26", "publisher": "DreamSecurity", "installDate": "20220511" },
+    { "name": "TouchEn nxKey with E2E for 32bit", "version": "1.0.0.95", "publisher": "RaonSecure", "installDate": "20251001" },
+    { "name": "AnyDesk", "version": "9.0.4", "publisher": "AnyDesk Software GmbH", "installDate": "20260310" },
+    { "name": "ChatGPT", "version": "1.2025.1", "publisher": "OpenAI", "installDate": "20250601" },
+    { "name": "한컴오피스 2022", "version": "12.0.0.1", "publisher": "Hancom", "installDate": "20230101" }
+  ],
+  "backup": { "fileHistoryConfigured": false, "documentsInOneDrive": false, "desktopInOneDrive": false }
+}
