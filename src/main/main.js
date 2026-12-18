@@ -39,6 +39,7 @@ const { AiKeyBook } = require('./ai-keys');
 const { pseudonymizeRequest } = require('./pseudo');
 const LS = require('./ledger-safe'); // 장부 금고 2층(2.0): 회사 DB 변경 사슬을 대표 PC에 암호화 사본으로
 const BUNDLE = require('./bundle'); // 설치 묶음 파일(2.0): 운영사 서명 검사·회사 설정 넣어 풀기·회사 Vercel/Supabase에 올리기
+const ANCHOR = require('./anchor'); // 장부 금고 3층(2.0): 사슬 끝 지문을 비트코인 공개 타임스탬프에 하루 한 번
 const OC = require('./offline-copy'); // 끊겨도 PC에서 쓰기(2.0): ERP 화면 사본을 이 PC에 잠가 둠·장부 금고에서 다시 열기
 const ES = require('./erp-session');
 const os = require('node:os');
@@ -524,6 +525,24 @@ async function askViaRaw(request) {
 // 복구 문구(또는 나눠 쥔 조각)는 만들 때 한 번만 보여 주고 어디에도 저장하지 않는다. 날마다 쓰는 키만 이 PC에 Windows 암호화로 둔다.
 let safePending = null; // { secret, phrase, shares }
 let safeLast = null;
+let anchorLast = null;
+// 3층 고정은 켜 둔 채 시작(2026-12-18 사용자 결정 '고정 켜기'). 회사마다 끌 수 있음
+function anchorFile() {
+  return conn ? path.join(app.getPath('userData'), `ledger-anchor-${conn.id}.json`) : null;
+}
+function anchorOn() {
+  try {
+    return JSON.parse(fs.readFileSync(anchorFile(), 'utf8')).on !== false;
+  } catch {
+    return true;
+  }
+}
+function setAnchorOn(on) {
+  const f = anchorFile();
+  if (!f) return { ok: false, message: '회사 ERP를 연결하면 쓸 수 있어요.' };
+  fs.writeFileSync(f, JSON.stringify({ on: !!on }));
+  return { ok: true, state: safeState() };
+}
 function safeDir() {
   if (!conn) return null;
   const nice = String(conn.name || 'ERP').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
@@ -557,7 +576,7 @@ function safeState() {
   } catch {
     chains = [];
   }
-  return { ok: true, owner: safeOwner(), created: !!meta, unlocked: !!(meta && safeKey() && safe.keyMatches(safeKey())), dir, chains, last: safeLast, shares: meta ? meta.shares || 0 : 0, pending: !!safePending };
+  return { ok: true, owner: safeOwner(), created: !!meta, unlocked: !!(meta && safeKey() && safe.keyMatches(safeKey())), dir, chains, last: safeLast, shares: meta ? meta.shares || 0 : 0, pending: !!safePending, anchorOn: anchorOn(), anchorLast };
 }
 function safeCreate(shares) {
   if (!safeOwner()) return { ok: false, message: '장부 금고는 회사 대표만 만들 수 있어요(ERP에 대표로 로그인).' };
@@ -624,6 +643,16 @@ async function safeBackup(reason) {
     }
     safeLast = { ok: true, at: Date.now(), added, chains: cl.chains.length, reason };
     safeRememberOwner();
+    // 3층: 사슬 끝 지문(32바이트)만 공개 타임스탬프에. 실패해도 백업은 성공으로 둔다
+    if (anchorOn()) {
+      try {
+        const r = await ANCHOR.anchorChains({ safe, chains: cl.chains.map((c) => c.chain_key) });
+        const done = r.results.filter((x) => x.ok).length;
+        if (done || !r.ok) anchorLast = { ok: r.ok, at: r.at, done, message: r.results.filter((x) => x.ok === false).map((x) => x.message).join('; ') };
+      } catch (err) {
+        anchorLast = { ok: false, at: Date.now(), done: 0, message: String(err.message || err) };
+      }
+    }
     return safeLast;
   } catch (err) {
     return (safeLast = { ok: false, at: Date.now(), message: `백업하지 못했어요: ${err.message || err}` });
@@ -1406,6 +1435,7 @@ function setupIpc() {
   handle('safe:confirm', (req) => safeConfirm(String(req?.typed || '')));
   handle('safe:unlock', (req) => safeUnlock(Array.isArray(req?.phrases) ? req.phrases.map(String).slice(0, 3) : []));
   handle('safe:backup', () => safeBackup('manual'));
+  handle('safe:anchor', (req) => setAnchorOn(!!req?.on));
   on('safe:open-folder', () => { const d = safeDir(); if (d) { fs.mkdirSync(d, { recursive: true }); shell.openPath(d); } });
   handle('aikeys:clear', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; b.clear(String(p || '')); sendToShell('aikeys', aiKeysState()); return { ok: true, state: aiKeysState() }; });
 

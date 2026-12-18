@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('browserApi', {
   safeConfirm: (typed) => ipcRenderer.invoke('safe:confirm', { typed: String(typed || '') }),
   safeUnlock: (phrases) => ipcRenderer.invoke('safe:unlock', { phrases: Array.isArray(phrases) ? phrases.map(String).slice(0, 3) : [] }),
   safeBackup: () => ipcRenderer.invoke('safe:backup'),
+  safeAnchor: (on) => ipcRenderer.invoke('safe:anchor', { on: !!on }),
   safeOpenFolder: () => ipcRenderer.send('safe:open-folder'),
   onSafe: listen('safe'),
   onProfile: listen('profile'),

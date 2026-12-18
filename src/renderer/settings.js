@@ -268,6 +268,8 @@ function renderSafe(st) {
   $('safe-open').hidden = !(s.ok && s.owner && !s.unlocked && !s.pending);
   $('safe-backup').hidden = !(s.ok && s.owner && s.unlocked);
   $('safe-folder').hidden = !(s.ok && s.created);
+  $('safe-anchor-row').hidden = !(s.ok && s.created);
+  $('safe-anchor').checked = !!s.anchorOn;
   if (!s.ok) {
     $('safe-now').textContent = '쓸 수 없음';
     setMsg('safe-msg', s.message || '');
@@ -276,8 +278,14 @@ function renderSafe(st) {
   const n = (s.chains || []).reduce((a, c) => a + (Number(c.lastSeq) || 0), 0);
   $('safe-now').textContent = s.unlocked ? `기록 ${n.toLocaleString()}개 보관` : s.created ? '잠김' : '아직 없음';
   const last = s.last ? (s.last.ok ? `마지막 백업: ${new Date(s.last.at).toLocaleString()} · 새 기록 ${s.last.added}개 · 사슬 검사 통과` : `마지막 백업이 멈췄어요: ${s.last.message}`) : '';
-  setMsg('safe-msg', [!s.owner ? '장부 금고는 회사 대표가 ERP에 로그인했을 때 써요.' : '', s.unlocked ? `폴더: ${s.dir}` : '', last].filter(Boolean).join('\n'), s.last && !s.last.ok ? 'bad' : '');
+  const anc = s.anchorOn && s.anchorLast ? (s.anchorLast.ok ? `공개 타임스탬프: ${new Date(s.anchorLast.at).toLocaleString()} · 사슬 ${s.anchorLast.done}개 고정(몇 시간 뒤 비트코인 블록에 묶여요, 금고 폴더 anchors)` : `공개 타임스탬프를 보내지 못했어요(다음 백업 때 다시): ${s.anchorLast.message}`) : '';
+  setMsg('safe-msg', [!s.owner ? '장부 금고는 회사 대표가 ERP에 로그인했을 때 써요.' : '', s.unlocked ? `폴더: ${s.dir}` : '', last, anc].filter(Boolean).join('\n'), s.last && !s.last.ok ? 'bad' : '');
 }
+$('safe-anchor').addEventListener('change', async () => {
+  const r = await api.safeAnchor($('safe-anchor').checked);
+  if (r && r.ok) renderSafe(r.state);
+  else setMsg('safe-msg', (r && r.message) || '', 'bad');
+});
 async function loadSafe() {
   try {
     renderSafe(await api.safeState());
