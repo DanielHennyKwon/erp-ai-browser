@@ -39,6 +39,7 @@ const { AiKeyBook } = require('./ai-keys');
 const { pseudonymizeRequest } = require('./pseudo');
 const LS = require('./ledger-safe'); // 장부 금고 2층(2.0): 회사 DB 변경 사슬을 대표 PC에 암호화 사본으로
 const BUNDLE = require('./bundle'); // 설치 묶음 파일(2.0): 운영사 서명 검사·회사 설정 넣어 풀기·회사 Vercel/Supabase에 올리기
+const VC = require('./vault-copies'); // 장부 금고 사본을 직원 PC에도(2.0): 대표 키로 잠긴 파일을 회사 Storage 거쳐 받아 보관만
 const ANCHOR = require('./anchor'); // 장부 금고 3층(2.0): 사슬 끝 지문을 비트코인 공개 타임스탬프에 하루 한 번
 const OC = require('./offline-copy'); // 끊겨도 PC에서 쓰기(2.0): ERP 화면 사본을 이 PC에 잠가 둠·장부 금고에서 다시 열기
 const ES = require('./erp-session');
@@ -314,6 +315,7 @@ function startErpWatcher(erpTab) {
       if (guard && erpWatcher && erpWatcher.identity && erpWatcher.identity.ok && erpWatcher.confirmedUserId()) {
         guard.onLogin(erpWatcher.confirmedUserId()).then(() => askSharedPcOnce()).catch(() => {});
       } else if (guard) sendToShell('guard', guard.state());
+      staffCopyMaybe('login');
     },
   });
   const wc = erpTab.view.webContents;
@@ -543,6 +545,68 @@ function setAnchorOn(on) {
   fs.writeFileSync(f, JSON.stringify({ on: !!on }));
   return { ok: true, state: safeState() };
 }
+// 직원 PC에도 사본(2026-12-18 사용자 요청). 대표 PC 설정, 기본 켬. 끄면 회사 Storage의 사본과 직원 PC 사본이 지워진다
+function staffCopyFile() {
+  return conn ? path.join(app.getPath('userData'), `ledger-staffcopy-${conn.id}.json`) : null;
+}
+function staffCopiesOn() {
+  try {
+    return JSON.parse(fs.readFileSync(staffCopyFile(), 'utf8')).on !== false;
+  } catch {
+    return true;
+  }
+}
+async function setStaffCopiesOn(on) {
+  const f = staffCopyFile();
+  if (!f) return { ok: false, message: '회사 ERP를 연결하면 쓸 수 있어요.' };
+  if (!safeOwner()) return { ok: false, message: '대표로 ERP에 로그인했을 때 바꿀 수 있어요.' };
+  fs.writeFileSync(f, JSON.stringify({ on: !!on }));
+  await safeBackup(on ? 'staffcopy-on' : 'staffcopy-off');
+  return { ok: true, state: safeState() };
+}
+function staffCopyDir() {
+  if (!conn) return null;
+  const nice = String(conn.name || 'ERP').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
+  return path.join(app.getPath('documents'), 'ERP 장부 금고 사본(직원 PC)', `${nice}-${conn.id}`);
+}
+let copyLast = null; // 대표: 마지막 올리기 / 직원: 마지막 받기
+let copyBusy = false;
+let copyAt = 0;
+// 직원 PC: 로그인할 때와 6시간마다 대표가 올린 사본을 받는다(열 수는 없음). 대표 PC는 자기 금고가 있어 받지 않는다
+function staffCopyMaybe(reason) {
+  if (copyBusy || Date.now() - copyAt < (reason === 'manual' ? 0 : 6 * 60 * 60 * 1000)) return;
+  try {
+    if (!conn || conn.legacy || !erpOn()) return;
+    const id = erpWatcher && erpWatcher.identity;
+    if (!id || !id.ok || !erpWatcher.confirmedUserId() || id.role === 'owner') return;
+    const sess = erpWatcher.session;
+    if (!sess || !sess.accessToken) return;
+    copyBusy = true;
+    copyAt = Date.now();
+    staffCopySync(sess.accessToken)
+      .then((r) => { copyLast = { ...r, at: Date.now() }; })
+      .catch((err) => { copyLast = { ok: false, at: Date.now(), message: String(err.message || err) }; })
+      .finally(() => { copyBusy = false; sendToShell('safe', safeState()); });
+  } catch {
+    copyBusy = false;
+  }
+}
+async function staffCopySync(token) {
+  const base = { supabaseUrl: config.erpSupabaseUrl, publishableKey: config.erpPublishableKey, token };
+  const root = staffCopyDir();
+  const mc = await VC.memberChains(base);
+  if (!mc.ok) return mc;
+  const removed = VC.pruneChains(root, mc.chains);
+  const api = VC.storageApi(base);
+  let got = 0;
+  for (const chain of mc.chains) {
+    const r = await VC.pullChain({ root, chain, api });
+    if (!r.ok) return { ...r, got, removed: removed.length };
+    got += r.got || 0;
+  }
+  return { ok: true, got, removed: removed.length };
+}
+
 function safeDir() {
   if (!conn) return null;
   const nice = String(conn.name || 'ERP').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
@@ -576,7 +640,7 @@ function safeState() {
   } catch {
     chains = [];
   }
-  return { ok: true, owner: safeOwner(), created: !!meta, unlocked: !!(meta && safeKey() && safe.keyMatches(safeKey())), dir, chains, last: safeLast, shares: meta ? meta.shares || 0 : 0, pending: !!safePending, anchorOn: anchorOn(), anchorLast };
+  return { ok: true, owner: safeOwner(), created: !!meta, unlocked: !!(meta && safeKey() && safe.keyMatches(safeKey())), dir, chains, last: safeLast, shares: meta ? meta.shares || 0 : 0, pending: !!safePending, anchorOn: anchorOn(), anchorLast, staffCopies: staffCopiesOn(), copyLast, copy: { dir: staffCopyDir(), ...VC.copyState(staffCopyDir()) } };
 }
 function safeCreate(shares) {
   if (!safeOwner()) return { ok: false, message: '장부 금고는 회사 대표만 만들 수 있어요(ERP에 대표로 로그인).' };
@@ -640,9 +704,28 @@ async function safeBackup(reason) {
       const r = await LS.backupChain({ safe, key, chain: c.chain_key, pull: (chain, after) => LS.pullSince({ ...base, chain, after }) });
       if (!r.ok) return (safeLast = { ok: false, at: Date.now(), message: r.message, chain: c.chain_key });
       added += r.added;
+      // 파기(개인정보 삭제 요구)한 내용은 이 PC 사본에서도 뺀다. 처음 한 번은 이미 쌓인 사본 전체를 훑는다
+      const sc = scrubDone(c.chain_key) ? VC.scrubChain({ safe, key, chain: c.chain_key, seqs: r.redacts }) : VC.scrubAll({ safe, key, chain: c.chain_key });
+      if (!sc.ok) return (safeLast = { ok: false, at: Date.now(), message: sc.message, chain: c.chain_key });
+      markScrubDone(c.chain_key);
     }
     safeLast = { ok: true, at: Date.now(), added, chains: cl.chains.length, reason };
     safeRememberOwner();
+    // 직원 PC에도: 잠긴 사본 파일만 회사 Storage에 올린다(끄면 지운다). 실패해도 백업은 성공
+    try {
+      const api = VC.storageApi(base);
+      const on = staffCopiesOn();
+      let up = 0;
+      let msg = '';
+      for (const c of cl.chains) {
+        const r = await VC.pushChain({ safe, chain: c.chain_key, api, on });
+        if (!r.ok) { msg = r.message; break; }
+        up += r.uploaded || 0;
+      }
+      copyLast = { ok: !msg, at: Date.now(), on, uploaded: up, message: msg };
+    } catch (err) {
+      copyLast = { ok: false, at: Date.now(), message: String(err.message || err) };
+    }
     // 3층: 사슬 끝 지문(32바이트)만 공개 타임스탬프에. 실패해도 백업은 성공으로 둔다
     if (anchorOn()) {
       try {
@@ -688,6 +771,27 @@ function bundleTarget(req) {
 
 // ---------- 끊겨도 PC에서 쓰기(2.0) ----------
 // ERP 탭(메인 프레임, 회사 ERP 주소)만 이 통로를 쓸 수 있다. 사본은 userData\offline-copies에 Windows 암호화로.
+function scrubFile() {
+  return path.join(safeDir(), 'scrub.json');
+}
+function scrubDone(chain) {
+  try {
+    return !!JSON.parse(fs.readFileSync(scrubFile(), 'utf8'))[chain];
+  } catch {
+    return false;
+  }
+}
+function markScrubDone(chain) {
+  let m = {};
+  try {
+    m = JSON.parse(fs.readFileSync(scrubFile(), 'utf8')) || {};
+  } catch {
+    m = {};
+  }
+  if (m[chain]) return;
+  m[chain] = new Date().toISOString();
+  fs.writeFileSync(scrubFile(), JSON.stringify(m));
+}
 function safeOwnerFile() {
   return conn ? path.join(app.getPath('userData'), `ledger-owner-${conn.id}.enc`) : null;
 }
@@ -759,6 +863,7 @@ setInterval(() => {
   try {
     const st = safeState();
     if (st.ok && st.owner && st.unlocked) safeBackup('auto').then((r) => { if (r && !r.ok && r.message) notify('장부 금고 백업이 멈췄어요', r.message); }).catch(() => {});
+    else staffCopyMaybe('timer');
   } catch {
     /* 다음 차례에 */
   }
@@ -1436,6 +1541,9 @@ function setupIpc() {
   handle('safe:unlock', (req) => safeUnlock(Array.isArray(req?.phrases) ? req.phrases.map(String).slice(0, 3) : []));
   handle('safe:backup', () => safeBackup('manual'));
   handle('safe:anchor', (req) => setAnchorOn(!!req?.on));
+  handle('safe:staffcopies', (req) => setStaffCopiesOn(!!req?.on));
+  handle('safe:copysync', () => { staffCopyMaybe('manual'); return { ok: true }; });
+  on('safe:open-copy-folder', () => { const d = staffCopyDir(); if (d) { fs.mkdirSync(d, { recursive: true }); shell.openPath(d); } });
   on('safe:open-folder', () => { const d = safeDir(); if (d) { fs.mkdirSync(d, { recursive: true }); shell.openPath(d); } });
   handle('aikeys:clear', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; b.clear(String(p || '')); sendToShell('aikeys', aiKeysState()); return { ok: true, state: aiKeysState() }; });
 
