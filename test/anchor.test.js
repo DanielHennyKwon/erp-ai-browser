@@ -70,7 +70,7 @@ test('백업이 끝나면 켜져 있을 때만 고정, 기본은 켜짐(사용�
   const fn = main.slice(main.indexOf('async function safeBackup'), main.indexOf('// 대표가 로그인해 있으면 30분마다'));
   assert.match(fn, /if \(anchorOn\(\)\) \{/);
   assert.match(fn, /ANCHOR\.anchorChains\(\{ safe, chains: cl\.chains\.map/);
-  assert.match(main, /return JSON\.parse\(fs\.readFileSync\(anchorFile\(\), 'utf8'\)\)\.on !== false;\n  \} catch \{\n    return true;/);
+  assert.match(main, /return JSON\.parse\(fs\.readFileSync\(anchorFile\(\), 'utf8'\)\)\.on !== false;\r?\n  \} catch \{\r?\n    return true;/);
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'anchor.js'), 'utf8');
   assert.deepEqual(A.CALENDARS, ['https://a.pool.opentimestamps.org', 'https://b.pool.opentimestamps.org']);
   assert.doesNotMatch(src, /row_text|row_data|companies/);
