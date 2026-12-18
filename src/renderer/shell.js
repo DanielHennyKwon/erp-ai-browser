@@ -217,16 +217,29 @@ api.onErpSession((info) => {
 });
 $('asset-tax').hidden = true;
 
+// 2.0: 위쪽 AI 표시는 지금 쓰는 AI(회사 키로 PC에서 바로, 또는 옛 연결의 ERP 서버 AI)
+const AI_NAMES = { anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini', erp_server: 'ERP 서버 AI' };
+let aiCur = null;
+function showAiStatus(cur) {
+  aiCur = cur || null;
+  aiConnected = !!(cur && cur.ok);
+  const name = aiConnected ? AI_NAMES[cur.provider] || 'AI' : '';
+  $('ai-status').textContent = aiConnected ? name : 'AI 연결 전';
+  $('ai-status').title = !aiConnected
+    ? (cur && cur.message) || '⚙ 설정 > 내 AI에서 회사 AI 키를 넣으면 써요'
+    : cur.provider === 'erp_server'
+      ? '옛 운영사 ERP 서버 AI(옮기기 전)'
+      : `회사 키로 이 PC에서 ${name}에 바로${cur.model ? ` · ${cur.model}` : ''} · ERP 없이도`;
+}
 api.onInit((info) => {
-  aiConnected = !!info.aiConnected;
   document.body.classList.toggle('no-sidebar', !info.sidebarOpen);
-  $('ai-status').textContent = aiConnected ? 'Claude' : 'AI 연결 전';
-  $('ai-status').title = aiConnected ? '회사 AI(Claude) · ERP 서버 경유' : 'AI 서버 연결 전';
+  showAiStatus(info.ai || (info.aiConnected ? { ok: true, provider: 'erp_server' } : null));
   api.chatgptState().then(renderChatGpt).catch(() => {});
   if (!aiConnected) {
-    addMsg('note', 'AI 서버 함수가 아직 연결되지 않았습니다. 버튼을 누르면 어떤 글을 보낼지까지만 확인합니다.');
+    addMsg('note', 'AI가 아직 연결되지 않았어요. ⚙ 설정 > 내 AI에서 회사 AI 키를 넣으면 ERP 없이도 문서 요약·세무 도움말에서 AI를 쓸 수 있어요. 그전에는 어떤 글을 보낼지까지만 보여 줘요.');
   }
 });
+api.onAiKeys((st) => showAiStatus(st && st.current));
 
 // ---------- 내 ChatGPT 구독(0.7.0) ----------
 let cg = null;
@@ -268,10 +281,10 @@ function renderChatGpt(st) {
   $('cg-cancel').hidden = !st.connecting;
   $('cg-who').textContent = st.connected ? `ChatGPT 연결됨${st.email ? `: ${st.email}` : ''}` : '';
   if (st.needsLogin && !st.connecting) $('cg-msg').textContent = 'ChatGPT 연결이 끝났어요. 다시 연결해 주세요.';
-  if (aiConnected || using) {
-    $('ai-status').textContent = using ? 'ChatGPT' : 'Claude';
-    $('ai-status').title = using ? '내 ChatGPT 구독 · 이 PC에서 OpenAI로 바로' : '회사 AI(Claude) · ERP 서버 경유';
-  }
+  if (using) {
+    $('ai-status').textContent = 'ChatGPT';
+    $('ai-status').title = '내 ChatGPT 구독 · 이 PC에서 OpenAI로 바로';
+  } else showAiStatus(aiCur);
   if (st.connected && (!prev || !prev.connected || prev.email !== st.email)) fillModels(st.model);
   if (using && !st.welcomed && !document.querySelector('.msg.cg-welcome')) {
     const el = addMsg('note cg-welcome', '이제 AI 옆 창의 질문은 ChatGPT 구독 사용량에서 나가요. ERP AI 사용량에는 잡히지 않아요. 이 앱이 쓸 수 있는 양은 ChatGPT 설정 > 사용량에서 정할 수 있어요.');
@@ -441,7 +454,9 @@ function showAnswer(el, answer, handoff, route) {
   // AI 기본법 제31조 제2항: AI가 만든 결과임을 답마다 표시(1.0)
   const lab = document.createElement('div');
   lab.className = 'ai-label';
-  lab.textContent = `AI 생성 (Claude) · 검토 전 참고 자료${route && route.where ? ` · 처리: ${route.where}` : ''}`;
+  // 2.0: 회사가 고른 AI 회사 이름과 처리 장소(회사 계약 키로 이 PC에서 바로 갔는지)
+  const who = route && route.provider ? ({ anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini' }[route.provider] || 'AI') : 'AI';
+  lab.textContent = `AI 생성 (${who}) · 검토 전 참고 자료${route && route.where ? ` · 처리: ${route.where}${route.via === 'direct' ? ' · 회사 키로 직접' : ''}` : ''}`;
   el.appendChild(lab);
 }
 

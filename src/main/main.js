@@ -33,6 +33,15 @@ const M = require('./modules');
 const { AiGate } = require('./ai-gate');
 const DOCS = require('./docs');
 const HELP = require('./hometax-help');
+const CONN = require('./connection'); // 내 ERP 연결(2.0): 회사 자기 DB·화면
+const AD = require('./ai-direct'); // 내 AI(2.0): 회사 키로 이 PC에서 AI 회사로 바로
+const { AiKeyBook } = require('./ai-keys');
+const { pseudonymizeRequest } = require('./pseudo');
+const LS = require('./ledger-safe'); // 장부 금고 2층(2.0): 회사 DB 변경 사슬을 대표 PC에 암호화 사본으로
+const BUNDLE = require('./bundle'); // 설치 묶음 파일(2.0): 운영사 서명 검사·회사 설정 넣어 풀기·회사 Vercel/Supabase에 올리기
+const ANCHOR = require('./anchor'); // 장부 금고 3층(2.0): 사슬 끝 지문을 비트코인 공개 타임스탬프에 하루 한 번
+const OC = require('./offline-copy'); // 끊겨도 PC에서 쓰기(2.0): ERP 화면 사본을 이 PC에 잠가 둠·장부 금고에서 다시 열기
+const ES = require('./erp-session');
 const os = require('node:os');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
@@ -66,7 +75,12 @@ const CHATGPT_PARTITION = 'persist:chatgpt-login';
 let mods = M.defaults();
 let aiGate = null;
 let localConfirmed = false; // ERP 없이 쓸 때 Windows Hello로 본인 확인을 마쳤는지(이번 실행 동안)
-const erpOn = () => M.enabled(mods, 'erp');
+// 내 ERP 연결(2.0): ERP·회계 모듈이 켜져 있어도 회사 ERP를 아직 연결하지 않았으면 ERP 없이 시작한다.
+let connBook = null;
+let conn = null;
+let aiKeys = null; // 내 AI 키(프로필별, 이 PC 암호화)
+let aiKeysUid = null;
+const erpOn = () => M.enabled(mods, 'erp') && !!conn;
 const LOCAL_ID = () => M.localProfileId({ username: (() => { try { return os.userInfo().username; } catch { return ''; } })(), hostname: os.hostname() });
 // 지금 프로필: ERP가 켜져 있으면 서버가 확인한 ERP 사용자, 꺼져 있으면 본인 확인을 마친 이 PC 사용자
 function profileUid() {
@@ -175,6 +189,7 @@ function createWindow() {
       if (vaultUi) vaultUi.onTabs();
     },
     webPreload: path.join(__dirname, '..', 'preload', 'tab-preload.js'),
+    erpPreload: path.join(__dirname, '..', 'preload', 'erp-preload.js'),
     onClosed: (id) => vaultUi && vaultUi.onTabClosed(id),
   });
   tabs.onLayout = (info) => sendToShell('split', info);
@@ -227,14 +242,14 @@ function createWindow() {
   });
 
   shellView.webContents.once('did-finish-load', async () => {
-    sendToShell('init', { sidebarOpen, aiConnected: !!config.aiEndpoint, erpUrl: config.erpUrl, modules: M.publicState(mods), erp: erpOn(), profile: profileState() });
+    sendToShell('init', { sidebarOpen, aiConnected: aiNow().ok, ai: aiKeysState().current, erpUrl: config.erpUrl, modules: M.publicState(mods), erp: erpOn(), profile: profileState(), connection: connPublic() });
     sendChatGpt();
     if (!erpOn()) {
       // ERP·회계 모듈이 꺼져 있으면(1.0) ERP 탭 없이 코어만으로 시작한다. 시작 탭(구글)을 앞에 띄운다.
       startGuard();
       openStartTabs({ activate: true, force: true });
       if (!tabs.active()) tabs.createWebTab('about:blank');
-      sendToShell('toast', 'ERP 없이 시작했어요. 보관함·작업을 쓰려면 AI 옆 창의 [본인 확인]을 눌러 주세요.');
+      sendToShell('toast', M.enabled(mods, 'erp') && !conn ? '회사 ERP를 아직 연결하지 않았어요. ⚙ 설정 > 내 ERP 연결에서 우리 회사 ERP 주소를 넣어 주세요.' : 'ERP 없이 시작했어요. 보관함·작업을 쓰려면 AI 옆 창의 [본인 확인]을 눌러 주세요.');
       layout();
       return;
     }
@@ -264,12 +279,12 @@ let quotaKey = '';
 async function refreshQuota(force) {
   const uid = erpWatcher ? erpWatcher.confirmedUserId() : null;
   const cid = erpWatcher ? erpWatcher.companyId() : null;
-  if (!uid || usingChatGpt()) { quotaKey = ''; sendToShell('ai-quota', null); return; }
+  if (!uid || usingChatGpt() || aiNow().provider !== 'erp_server') { quotaKey = ''; sendToShell('ai-quota', null); return; } // 2.0: 운영사 한도는 회사 ERP 서버 AI(옛 연결)를 쓸 때만
   const key = `${uid}:${cid || ''}`;
   if (!force && key === quotaKey) return;
   quotaKey = key;
   const erp = tabs && tabs.erp();
-  const q = await askQuota(config, erp ? erp.view.webContents : null, cid);
+  const q = await askQuota(erpServerConfig(), erp ? erp.view.webContents : null, cid);
   sendToShell('ai-quota', q);
 }
 
@@ -284,6 +299,7 @@ function startErpWatcher(erpTab) {
       if (chatgpt) { const before = chatgpt.uid; chatgpt.setUser(erpWatcher ? erpWatcher.confirmedUserId() : null); if (before !== chatgpt.uid) sendChatGpt(); }
       { const before = routineUid; routines(); if (before !== routineUid) sendRoutines(); }
       { const before = taskUid; tasksBook(); if (before !== taskUid) sendToShell('tasks-user', { ok: !!taskBook }); }
+      { const before = aiKeysUid; aiKeysBook(); if (before !== aiKeysUid) sendToShell('aikeys', aiKeysState()); }
       refreshQuota(); // 회사별 ERP AI 남은 사용량(0.6.6). 로그인·회사가 바뀌면 다시 묻는다.
       // ERP 안에서 로그아웃했거나 다른 사람으로 바뀌면 떼어 낸 ERP 보조 창을 닫는다(0.9.1)
       if (erpPopups) {
@@ -468,7 +484,7 @@ function openChatGptWindow(url) {
 async function askVia(request) {
   // AI 문(1.0): 모듈이 켜져 있는지, 사전 고지를 확인했는지, 국외 처리 동의로 막힌 회사인지 먼저 본다. 모든 모듈이 같은 문을 지난다.
   const cid = erpWatcher ? erpWatcher.companyId() : null;
-  const gctx = { mods, request, profileId: profileUid(), companyId: cid, erpOn: erpOn() && !!tabs.erp() };
+  const gctx = { mods, request, profileId: profileUid(), companyId: cid, ai: usingChatGpt() ? { ok: true, provider: 'chatgpt' } : aiNow() };
   const pass = aiGate.before(gctx);
   if (!pass.ok) return pass;
   const out0 = await askViaRaw(request);
@@ -479,7 +495,7 @@ async function askViaRaw(request) {
   if (usingChatGpt()) {
     // 법률검토(2026-12-15): ChatGPT 개인 구독(소비자 약관)으로는 회사 ERP 자료를 보내지 않는다. ERP 화면이 든 요청은 막는다
     if (request && (request.tabKind === 'erp' || request.erpPage)) {
-      return { ok: false, message: 'ERP 화면은 내 ChatGPT 구독으로 보내지 않아요. AI 고르기에서 ERP의 Claude로 바꿔 주세요.', via: 'chatgpt' };
+      return { ok: false, message: 'ERP 화면은 내 ChatGPT 구독으로 보내지 않아요. AI 고르기에서 회사 AI로 바꿔 주세요.', via: 'chatgpt' };
     }
     const pr = buildPrompt({ ...request, question: EG.maskRrn(request.question || ''), page: request.page ? { ...request.page, text: EG.maskRrn(request.page.text || '') } : request.page });
     if (!pr.ok) return { ok: false, message: pr.message };
@@ -487,9 +503,314 @@ async function askViaRaw(request) {
     if (out && out.code === 'chatgpt_login') sendChatGpt();
     return { ...out, via: 'chatgpt' };
   }
-  const out = await askAI(config, request, erp ? erp.view.webContents : null, erpWatcher ? erpWatcher.companyId() : null);
-  if (out && out.quota) sendToShell('ai-quota', out.quota); // 답할 때마다 남은 사용량 고침
+  const ai = aiNow();
+  if (!ai.ok) return ai;
+  if (ai.provider === 'erp_server') {
+    // 회사 ERP 서버 함수(옛 연결 또는 회사가 배포한 확장 설치). 가명 처리는 그 서버가 한다.
+    const out = await askAI(erpServerConfig(), request, erp ? erp.view.webContents : null, erpWatcher ? erpWatcher.companyId() : null);
+    if (out && out.quota) sendToShell('ai-quota', out.quota);
+    return out;
+  }
+  // 2.0 기본: 회사 키로 이 PC에서 AI 회사로 바로. 보내기 전에 이 PC에서 가리고 가명 처리, 답은 이 PC에서 되돌린다.
+  const { request: masked, pseudo } = pseudonymizeRequest(request);
+  const pr = buildPrompt(masked);
+  if (!pr.ok) return { ok: false, message: pr.message };
+  const out = await AD.ask({ provider: ai.provider, key: ai.key, model: ai.model, instructions: pr.instructions, input: pr.input });
+  if (out && out.ok) return { ...out, answer: pseudo.restore(out.answer), masked: pseudo.summary() };
   return out;
+}
+
+// ---------- 장부 금고(2.0) ----------
+// 회사 ERP(설치판 029)의 vault_log를 대표가 로그인해 있을 때 가져와, 대표만 아는 복구 문구로 암호화해 문서\ERP 장부 금고\<연결>에 쌓는다.
+// 복구 문구(또는 나눠 쥔 조각)는 만들 때 한 번만 보여 주고 어디에도 저장하지 않는다. 날마다 쓰는 키만 이 PC에 Windows 암호화로 둔다.
+let safePending = null; // { secret, phrase, shares }
+let safeLast = null;
+let anchorLast = null;
+// 3층 고정은 켜 둔 채 시작(2026-12-18 사용자 결정 '고정 켜기'). 회사마다 끌 수 있음
+function anchorFile() {
+  return conn ? path.join(app.getPath('userData'), `ledger-anchor-${conn.id}.json`) : null;
+}
+function anchorOn() {
+  try {
+    return JSON.parse(fs.readFileSync(anchorFile(), 'utf8')).on !== false;
+  } catch {
+    return true;
+  }
+}
+function setAnchorOn(on) {
+  const f = anchorFile();
+  if (!f) return { ok: false, message: '회사 ERP를 연결하면 쓸 수 있어요.' };
+  fs.writeFileSync(f, JSON.stringify({ on: !!on }));
+  return { ok: true, state: safeState() };
+}
+function safeDir() {
+  if (!conn) return null;
+  const nice = String(conn.name || 'ERP').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
+  return path.join(app.getPath('documents'), 'ERP 장부 금고', `${nice}-${conn.id}`);
+}
+function safeKeyFile() {
+  return conn ? path.join(app.getPath('userData'), `ledger-key-${conn.id}.enc`) : null;
+}
+function safeKey() {
+  const f = safeKeyFile();
+  if (!f || !routineCipher || !routineCipher.available()) return null;
+  try {
+    return Buffer.from(routineCipher.decrypt(fs.readFileSync(f)), 'hex');
+  } catch {
+    return null;
+  }
+}
+function safeOwner() {
+  const id = erpWatcher && erpWatcher.identity;
+  return !!(id && id.ok && id.role === 'owner' && erpWatcher.confirmedUserId());
+}
+function safeState() {
+  if (!conn || !erpOn()) return { ok: false, message: '회사 ERP를 연결하면 쓸 수 있어요.' };
+  if (conn.legacy) return { ok: false, message: '옛 운영사 ERP에는 장부 금고가 없어요. 회사 DB로 옮긴 뒤 쓸 수 있어요.' };
+  const dir = safeDir();
+  const safe = new LS.LedgerSafe({ dir });
+  const meta = safe.meta();
+  let chains = [];
+  try {
+    chains = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => /^[0-9a-f-]{36}$/.test(n)).map((c) => ({ chain: c, ...safe.tail(c) })) : [];
+  } catch {
+    chains = [];
+  }
+  return { ok: true, owner: safeOwner(), created: !!meta, unlocked: !!(meta && safeKey() && safe.keyMatches(safeKey())), dir, chains, last: safeLast, shares: meta ? meta.shares || 0 : 0, pending: !!safePending, anchorOn: anchorOn(), anchorLast };
+}
+function safeCreate(shares) {
+  if (!safeOwner()) return { ok: false, message: '장부 금고는 회사 대표만 만들 수 있어요(ERP에 대표로 로그인).' };
+  const st = safeState();
+  if (!st.ok) return st;
+  if (st.created) return { ok: false, message: '이 PC에 이미 금고가 있어요. 다른 PC에서 만든 금고를 이어 쓰려면 복구 문구로 열어 주세요.' };
+  const { phrase, secret } = LS.newPhrase();
+  safePending = { secret, phrase, shares: shares ? LS.splitSecret(secret, 3, 2) : [] };
+  // 문구는 이번 한 번만 화면으로 보낸다(종이에 적거나 인쇄). 앱은 저장하지 않는다.
+  return { ok: true, phrase: shares ? '' : phrase, shares: safePending.shares, check: shares ? '첫 조각의 마지막 두 묶음' : '마지막 두 묶음' };
+}
+function safeStoreKey(key) {
+  const f = safeKeyFile();
+  if (!routineCipher || !routineCipher.available()) throw new Error('이 PC에서는 암호화 저장을 쓸 수 없어요');
+  fs.writeFileSync(f, routineCipher.encrypt(key.toString('hex')), { mode: 0o600 });
+}
+async function safeConfirm(typed) {
+  if (!safePending) return { ok: false, message: '먼저 [금고 만들기]를 눌러 주세요.' };
+  const ref = safePending.shares.length ? safePending.shares[0] : safePending.phrase;
+  const want = ref.split('-').slice(-2).join('');
+  if (String(typed).toUpperCase().replace(/[\s-]/g, '') !== want) return { ok: false, message: '적어 둔 문구의 마지막 두 묶음이 맞지 않아요. 종이에 옮겨 적은 글자를 다시 봐 주세요.' };
+  const key = LS.deriveKey(safePending.secret);
+  const safe = new LS.LedgerSafe({ dir: safeDir() });
+  safe.create(key, { shares: safePending.shares.length });
+  safeStoreKey(key);
+  safePending = null;
+  const b = await safeBackup('first');
+  return { ok: true, backup: b, state: safeState() };
+}
+async function safeUnlock(phrases) {
+  const list = phrases.filter((p) => String(p).trim());
+  if (!list.length) return { ok: false, message: '복구 문구(또는 조각 2개)를 넣어 주세요.' };
+  const r = list.length === 1 ? LS.decodePhrase(list[0]) : LS.combineShares(list);
+  if (!r.ok) return r;
+  if (list.length === 1 && r.kind !== 'S') return { ok: false, message: '조각 문구예요. 조각은 2개를 함께 넣어 주세요.' };
+  const key = LS.deriveKey(r.secret);
+  const safe = new LS.LedgerSafe({ dir: safeDir() });
+  if (safe.meta() && !safe.keyMatches(key)) return { ok: false, message: '이 금고의 복구 문구가 아니에요.' };
+  if (!safe.meta()) safe.create(key, { shares: list.length > 1 ? 3 : 0 });
+  safeStoreKey(key);
+  return { ok: true, state: safeState() };
+}
+let safeBusy = false;
+async function safeBackup(reason) {
+  if (safeBusy) return { ok: false, message: '백업하는 중이에요.' };
+  const st = safeState();
+  if (!st.ok) return st;
+  if (!st.owner) return { ok: false, message: '대표로 ERP에 로그인했을 때 백업해요.' };
+  const key = safeKey();
+  if (!key || !st.unlocked) return { ok: false, message: '먼저 금고를 만들거나 복구 문구로 열어 주세요.' };
+  const sess = erpWatcher && erpWatcher.session;
+  if (!sess || !sess.accessToken) return { ok: false, message: 'ERP 로그인을 확인하지 못했어요.' };
+  safeBusy = true;
+  try {
+    const base = { supabaseUrl: config.erpSupabaseUrl, publishableKey: config.erpPublishableKey, token: sess.accessToken };
+    const cl = await LS.listChains(base);
+    if (!cl.ok) return (safeLast = { ok: false, at: Date.now(), message: cl.message });
+    const safe = new LS.LedgerSafe({ dir: safeDir() });
+    let added = 0;
+    for (const c of cl.chains) {
+      const r = await LS.backupChain({ safe, key, chain: c.chain_key, pull: (chain, after) => LS.pullSince({ ...base, chain, after }) });
+      if (!r.ok) return (safeLast = { ok: false, at: Date.now(), message: r.message, chain: c.chain_key });
+      added += r.added;
+    }
+    safeLast = { ok: true, at: Date.now(), added, chains: cl.chains.length, reason };
+    safeRememberOwner();
+    // 3층: 사슬 끝 지문(32바이트)만 공개 타임스탬프에. 실패해도 백업은 성공으로 둔다
+    if (anchorOn()) {
+      try {
+        const r = await ANCHOR.anchorChains({ safe, chains: cl.chains.map((c) => c.chain_key) });
+        const done = r.results.filter((x) => x.ok).length;
+        if (done || !r.ok) anchorLast = { ok: r.ok, at: r.at, done, message: r.results.filter((x) => x.ok === false).map((x) => x.message).join('; ') };
+      } catch (err) {
+        anchorLast = { ok: false, at: Date.now(), done: 0, message: String(err.message || err) };
+      }
+    }
+    return safeLast;
+  } catch (err) {
+    return (safeLast = { ok: false, at: Date.now(), message: `백업하지 못했어요: ${err.message || err}` });
+  } finally {
+    safeBusy = false;
+    sendToShell('safe', safeState());
+  }
+}
+
+// ---------- 설치 묶음 파일(2.0) ----------
+let bundleLoaded = null;
+// 운영사 서명 공개 키: 앱과 함께 오는 config.json에서만(사용자 설정 파일로는 못 바꿈). 개발 중엔 환경 변수로 시험 키
+function bundleKeys() {
+  let base = [];
+  try {
+    base = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'config.json'), 'utf8')).bundleKeys || [];
+  } catch {
+    base = [];
+  }
+  const dev = !app.isPackaged && process.env.ERPAI_BUNDLE_DEV_KEYS ? process.env.ERPAI_BUNDLE_DEV_KEYS.split(',') : [];
+  return [...base, ...dev].filter((k) => typeof k === 'string' && k.length < 100);
+}
+// 묶음을 풀 회사: 화면에서 넣은 Supabase 주소·공개 키(서비스 키 거절). ERP 주소는 아직 없을 수 있음
+function bundleTarget(req) {
+  const sb = String(req?.supabaseUrl || '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[a-z0-9.-]+$/i.test(sb)) return { ok: false, message: '먼저 회사 Supabase 주소(https://…supabase.co)를 넣어 주세요.' };
+  const kind = CONN.classifyKey(req?.publishableKey);
+  if (kind === 'secret' || kind === 'service') return { ok: false, message: '서비스(비밀) 키는 넣지 마세요. 공개 키(sb_publishable_…)를 넣어 주세요.' };
+  if (kind !== 'publishable' && kind !== 'anon') return { ok: false, message: 'Supabase 공개 키(sb_publishable_…)를 넣어 주세요.' };
+  const erp = String(req?.erpUrl || '').trim();
+  return { ok: true, value: { name: String(req?.name || '').slice(0, 40), supabaseUrl: sb, publishableKey: String(req.publishableKey).trim(), erpUrl: /^https:\/\//.test(erp) ? erp : '', storageKey: 'smb-tax-erp-auth' } };
+}
+
+// ---------- 끊겨도 PC에서 쓰기(2.0) ----------
+// ERP 탭(메인 프레임, 회사 ERP 주소)만 이 통로를 쓸 수 있다. 사본은 userData\offline-copies에 Windows 암호화로.
+function safeOwnerFile() {
+  return conn ? path.join(app.getPath('userData'), `ledger-owner-${conn.id}.enc`) : null;
+}
+function safeRememberOwner() {
+  try {
+    const uid = erpWatcher && erpWatcher.confirmedUserId();
+    if (!uid || !routineCipher || !routineCipher.available()) return;
+    const who = { uid, name: (erpWatcher.identity && erpWatcher.identity.userName) || '' };
+    fs.writeFileSync(safeOwnerFile(), routineCipher.encrypt(JSON.stringify(who)), { mode: 0o600 });
+  } catch {
+    /* 다음 백업 때 */
+  }
+}
+function safeOwnerSaved() {
+  try {
+    return JSON.parse(routineCipher.decrypt(fs.readFileSync(safeOwnerFile())));
+  } catch {
+    return null;
+  }
+}
+let offCopies = null;
+function offlineCopies() {
+  if (!offCopies) offCopies = new OC.OfflineCopies({ dir: path.join(app.getPath('userData'), 'offline-copies'), cipher: routineCipher });
+  return offCopies;
+}
+// 요청이 ERP 탭의 메인 프레임에서, 지금 연결한 회사 ERP 주소에서 왔는지
+function senderIsErp(event) {
+  try {
+    const t = tabs && tabs.erp();
+    if (!t || !conn || event.sender !== t.view.webContents) return false;
+    const fr = event.senderFrame;
+    if (!fr || fr !== event.sender.mainFrame) return false;
+    return new URL(fr.url).origin === new URL(config.erpUrl).origin;
+  } catch {
+    return false;
+  }
+}
+function registerOfflineIpc() {
+  const guardErp = (fn) => async (event, ...args) => {
+    if (!senderIsErp(event) || (guard && guard.locked)) return { ok: false, message: 'not allowed' };
+    return fn(...args);
+  };
+  ipcMain.handle('erpoff:save', guardErp((key, text) => (OC.keyAllowed(key, config.erpSupabaseUrl) ? offlineCopies().save(key, String(text)) : { ok: false, message: '열쇠가 맞지 않아요' })));
+  ipcMain.handle('erpoff:load', guardErp((key) => (OC.keyAllowed(key, config.erpSupabaseUrl) ? offlineCopies().load(key) : null)));
+  ipcMain.handle('erpoff:clear', guardErp((key) => (OC.keyAllowed(key, config.erpSupabaseUrl) ? offlineCopies().clear(key) : { ok: false })));
+  ipcMain.handle('erpoff:restore', guardErp(async () => {
+    const st = safeState();
+    if (!st.ok) return { ok: false, error: st.message };
+    if (!st.created || !st.unlocked) return { ok: false, error: '이 PC에 장부 금고가 없거나 열려 있지 않아요. 설정 > 장부 금고에서 복구 문구로 열어 주세요.' };
+    const who = safeOwnerSaved();
+    if (!who) return { ok: false, error: '이 PC 장부 금고의 대표 정보를 찾지 못했어요. 대표로 한 번 로그인해 백업한 뒤에 쓸 수 있어요.' };
+    const ans = await dialog.showMessageBox(win, {
+      type: 'question',
+      buttons: ['장부 금고 사본으로 열기', '그만두기'],
+      defaultId: 1,
+      cancelId: 1,
+      title: '끊겨도 PC에서 쓰기',
+      message: '회사 클라우드에 닿지 못해요. 이 PC 장부 금고 사본으로 ERP를 열까요?',
+      detail: `${who.name || '대표'}님 장부를 마지막 백업 시점 모습으로 이 PC에서 엽니다. 고친 것은 다시 이어지면 클라우드와 맞춰 올립니다.`,
+    });
+    if (ans.response !== 0) return { ok: false };
+    const r = OC.rowsFromSafe(new LS.LedgerSafe({ dir: safeDir() }), safeKey(), st.chains.map((c) => c.chain));
+    if (!r.ok) return { ok: false, error: r.message };
+    return { ok: true, rows: r.rows, at: r.at, who: { uid: who.uid, name: who.name, loginId: '' } };
+  }));
+}
+// 대표가 로그인해 있으면 30분마다 새 기록만 가져온다(사슬이 끊겼으면 알림)
+setInterval(() => {
+  try {
+    const st = safeState();
+    if (st.ok && st.owner && st.unlocked) safeBackup('auto').then((r) => { if (r && !r.ok && r.message) notify('장부 금고 백업이 멈췄어요', r.message); }).catch(() => {});
+  } catch {
+    /* 다음 차례에 */
+  }
+}, 30 * 60 * 1000);
+
+// ---------- 내 ERP 연결·내 AI(2.0) ----------
+function connPublic() {
+  const st = CONN.publicState(connBook);
+  return { ...st, activeConn: conn ? { id: conn.id, name: conn.name, legacy: !!conn.legacy } : null, moduleOn: M.enabled(mods, 'erp') };
+}
+// 회사 ERP 서버 함수 주소를 쓰는 설정(옛 연결·확장 설치일 때만)
+function erpServerConfig() {
+  return { ...config, aiEndpoint: conn ? config.erpAiFunction : '' };
+}
+function aiKeysBook() {
+  const uid = profileUid();
+  if (!uid || !routineCipher || !routineCipher.available()) {
+    aiKeys = null;
+    aiKeysUid = null;
+    return null;
+  }
+  if (aiKeysUid !== uid) {
+    const store = new ProfileStore({ baseDir: app.getPath('userData'), key: profileKey(profileBase(), uid), cipher: routineCipher });
+    aiKeys = new AiKeyBook({ load: () => store.read('aikeys', () => null), save: (d) => store.write('aikeys', d) });
+    aiKeysUid = uid;
+  }
+  return aiKeys;
+}
+// 지금 쓸 AI. 키는 이 메인 프로세스 안에서만 쓰고 화면으로 보내지 않는다.
+function aiNow() {
+  const b = aiKeysBook();
+  if (!b) {
+    if (conn && conn.legacy && erpOn()) return { ok: true, provider: 'erp_server' }; // 옛 연결: 옮기는 동안 그 ERP 서버 AI 그대로
+    if (profileUid() && !(routineCipher && routineCipher.available())) return { ok: false, code: 'no_ai', message: '이 PC에서는 암호화 저장을 쓸 수 없어 API 키를 둘 수 없어요.' };
+    return { ok: false, code: 'no_ai', message: erpOn() ? 'ERP에 로그인하면 내 AI(회사 API 키) 설정이 열려요.' : '본인 확인(Windows Hello)을 마치면 내 AI(회사 API 키) 설정이 열려요.' };
+  }
+  const cur = b.current({ allowErpServer: !!conn });
+  if (!cur.ok && cur.code === 'no_ai' && !b.d.provider && conn && conn.legacy) return { ok: true, provider: 'erp_server' };
+  return cur;
+}
+function aiKeysState() {
+  const b = aiKeysBook();
+  const now = aiNow();
+  return {
+    ok: !!b,
+    message: b ? '' : now.message,
+    providers: AD.publicProviders(),
+    keys: b ? b.publicState() : null,
+    current: { ok: now.ok, provider: now.provider || null, model: now.model || '', message: now.ok ? '' : now.message },
+    erpServerAllowed: !!conn,
+    legacy: !!(conn && conn.legacy),
+  };
 }
 
 // ---------- 이 PC 사용자 프로필(ERP 없이 쓸 때, 1.0) ----------
@@ -504,6 +825,7 @@ function onProfileChanged() {
   sendRoutines();
   sendToShell('tasks-user', { ok: !!taskBook });
   sendToShell('profile', profileState());
+  sendToShell('aikeys', aiKeysState());
 }
 async function confirmLocal() {
   if (erpOn()) return { ok: false, message: 'ERP를 쓰는 동안에는 ERP 로그인으로 보관함·작업이 열려요.' };
@@ -525,7 +847,7 @@ function closeLocal() {
   onProfileChanged();
 }
 function aiCtx(request) {
-  return { mods, request, profileId: profileUid(), companyId: erpWatcher ? erpWatcher.companyId() : null, erpOn: erpOn() && !!(tabs && tabs.erp()) };
+  return { mods, request, profileId: profileUid(), companyId: erpWatcher ? erpWatcher.companyId() : null, ai: aiNow() };
 }
 
 function toggleSidebar() {
@@ -888,7 +1210,6 @@ function setupIpc() {
     if (agent && ['running', 'waiting', 'asking'].includes(agent.status)) return { ok: false, message: '이미 맡긴 일이 있어요. 끝나거나 멈춘 뒤 새로 맡겨 주세요.' };
     const goal = String(req?.goal || '').trim();
     if (!goal) return { ok: false, message: '무엇을 할지 적어 주세요.' };
-    if (!config.aiEndpoint) return { ok: false, message: 'AI 서버 함수가 아직 연결되지 않았습니다.' };
     { const g = aiGate.before(aiCtx({ module: 'core', mode: 'chat' })); if (!g.ok) return g; } // AI 문(1.0)
     const t = tabs.active();
     if (!t || !isWebUrl(t.view.webContents.getURL())) return { ok: false, message: '웹 페이지가 열린 탭에서 맡겨 주세요. 새 탭이면 먼저 주소를 열거나 검색해 주세요.' };
@@ -984,8 +1305,139 @@ function setupIpc() {
 
   // AI 문(1.0): 사전 고지 확인, 국외 처리 동의로 멈춘 회사 다시 확인
   handle('ai:gate', (req) => aiGate.state(aiCtx(req || {})));
-  handle('ai:notice-ack', () => aiGate.ack(profileUid()));
+  handle('ai:notice-ack', () => aiGate.ack(profileUid(), aiNow().provider || 'anthropic'));
   handle('ai:recheck', () => aiGate.recheck(erpWatcher ? erpWatcher.companyId() : null));
+
+  // ---------- 내 ERP 연결(2.0): 회사 자기 ERP 주소·Supabase 주소·공개 키 ----------
+  const restartFor = async (message, detail) => {
+    if (!win) return true;
+    const ask = await dialog.showMessageBox(win, { type: 'question', title: 'ERP AI Browser', message, detail, buttons: ['다시 시작', '나중에'], defaultId: 0, cancelId: 1, noLink: true });
+    if (ask.response !== 0) return false;
+    closingChecked = true;
+    app.relaunch();
+    app.exit(0);
+    return true;
+  };
+  handle('conn:get', () => connPublic());
+  handle('conn:test', async (req) => CONN.test(req && typeof req === 'object' ? req : {}));
+  handle('conn:save', async (req) => {
+    const r = CONN.upsert(connBook, req && typeof req === 'object' ? req : {});
+    if (!r.ok) return { ok: false, errors: r.errors };
+    let book = r.book;
+    const switching = !conn || conn.id !== r.conn.id || conn.erpUrl !== r.conn.erpUrl || conn.supabaseUrl !== r.conn.supabaseUrl || conn.publishableKey !== r.conn.publishableKey;
+    if (req && req.activate) book = CONN.activate(book, r.conn.id).book;
+    try {
+      connBook = CONN.save(app.getPath('userData'), book);
+    } catch (err) {
+      return { ok: false, errors: [`저장하지 못했어요: ${err.message || err}`] };
+    }
+    if (req && req.activate && switching) {
+      // 다른 ERP로 바꾸면 앞 ERP의 로그인 저장소를 지우고 다시 시작한다(두 회사의 로그인이 섞이지 않게).
+      const go = await restartFor('우리 회사 ERP로 바꾸려면 브라우저를 다시 시작해야 해요.', `${r.conn.name} (${r.conn.erpUrl})\n앞 ERP의 로그인은 지워요. 보관함·작업은 지우지 않아요.`);
+      if (go) await session.fromPartition(ERP_PARTITION).clearStorageData().catch(() => {});
+      return { ok: true, restarted: go, connection: connPublic() };
+    }
+    return { ok: true, connection: connPublic() };
+  });
+  handle('conn:activate', async (id) => {
+    const r = CONN.activate(connBook, String(id || ''));
+    if (!r.ok) return { ok: false, errors: ['그 연결이 없어요.'] };
+    if (!r.changed) return { ok: true, connection: connPublic() };
+    connBook = CONN.save(app.getPath('userData'), r.book);
+    await session.fromPartition(ERP_PARTITION).clearStorageData().catch(() => {});
+    const go = await restartFor('다른 회사 ERP로 바꾸려면 브라우저를 다시 시작해야 해요.', '앞 ERP의 로그인은 지웠어요.');
+    return { ok: true, restarted: go, connection: connPublic() };
+  });
+  handle('conn:remove', async (id) => {
+    const wasActive = conn && conn.id === String(id || '');
+    connBook = CONN.save(app.getPath('userData'), CONN.remove(connBook, String(id || '')));
+    if (wasActive) {
+      await session.fromPartition(ERP_PARTITION).clearStorageData().catch(() => {});
+      await restartFor('지금 쓰던 ERP 연결을 지웠어요. 다시 시작하면 적용돼요.', '보관함·작업은 지우지 않아요.');
+    }
+    return { ok: true, connection: connPublic() };
+  });
+  // 처음 설치 도우미: 정해진 안내 사이트만 새 탭으로 연다(다른 주소는 받지 않음)
+  const SETUP_SITES = { supabase: 'https://supabase.com/dashboard/projects', vercel: 'https://vercel.com/new', cloudflare: 'https://dash.cloudflare.com/?to=/:account/pages' };
+  for (const id of AD.IDS) SETUP_SITES[`key-${id}`] = AD.PROVIDERS[id].console;
+  on('conn:open-site', (k) => { const u = SETUP_SITES[String(k || '')]; if (u) tabs.createWebTab(u); });
+
+  // ---------- 설치 묶음 파일(2.0): 운영사가 서명한 ERP 묶음을 검사해 회사 설정을 넣고 회사 Vercel·Supabase에 ----------
+  handle('bundle:pick', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'ERP 설치 묶음 파일 고르기', filters: [{ name: 'ERP 설치 묶음', extensions: ['erpbundle'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false };
+    let text;
+    try {
+      if (fs.statSync(r.filePaths[0]).size > 90 * 1024 * 1024) return { ok: false, message: '묶음 파일이 너무 커요.' };
+      text = fs.readFileSync(r.filePaths[0], 'utf8');
+    } catch (err) {
+      return { ok: false, message: `파일을 읽지 못했어요: ${err.message || err}` };
+    }
+    const v = BUNDLE.verify(text, bundleKeys());
+    bundleLoaded = v.ok ? v : null;
+    return v.ok ? { ok: true, version: v.version, schema: v.schema, built: v.built, keyId: v.keyId, files: v.files.length } : v;
+  });
+  handle('bundle:unpack', (req) => {
+    if (!bundleLoaded) return { ok: false, message: '먼저 묶음 파일을 골라 주세요.' };
+    const c = bundleTarget(req);
+    if (!c.ok) return c;
+    const nice = String(c.value.name || 'ERP').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
+    const dir = path.join(app.getPath('documents'), 'ERP 설치 묶음', `${nice}-${bundleLoaded.version}`);
+    try {
+      const r = BUNDLE.unpack(bundleLoaded, c.value, dir, { siteUrl: c.value.erpUrl || '' });
+      shell.openPath(dir);
+      return r;
+    } catch (err) {
+      return { ok: false, message: `풀지 못했어요: ${err.message || err}` };
+    }
+  });
+  handle('bundle:deploy', async (req) => {
+    if (!bundleLoaded) return { ok: false, message: '먼저 묶음 파일을 골라 주세요.' };
+    const c = bundleTarget(req);
+    if (!c.ok) return c;
+    // 토큰은 이 요청 한 번만 쓰고 버린다(저장·기록 안 함)
+    return BUNDLE.deployVercel({ token: String(req?.token || ''), project: String(req?.project || ''), teamId: String(req?.teamId || ''), v: bundleLoaded, conn: c.value });
+  });
+  handle('bundle:sql', async (req) => {
+    if (!bundleLoaded) return { ok: false, message: '먼저 묶음 파일을 골라 주세요.' };
+    const c = bundleTarget(req);
+    if (!c.ok) return c;
+    // 이미 설치된 DB면 돌리지 않는다(처음 설치 전용)
+    try {
+      const r = await fetch(`${c.value.supabaseUrl}/rest/v1/rpc/instance_status`, { method: 'POST', headers: { apikey: c.value.publishableKey, 'Content-Type': 'application/json' }, body: '{}' });
+      if (r.ok) return { ok: false, message: '이 DB에는 이미 ERP가 설치돼 있어요. 업데이트는 업데이트 SQL로 해요.' };
+    } catch (err) {
+      return { ok: false, message: `회사 Supabase에 닿지 못했어요: ${err.message || err}` };
+    }
+    return BUNDLE.runInstallSql({ token: String(req?.token || ''), conn: c.value, v: bundleLoaded });
+  });
+
+  // ---------- 내 AI(2.0): 회사가 계약한 AI 회사와 API 키 ----------
+  handle('aikeys:get', () => aiKeysState());
+  handle('aikeys:test', async (req) => {
+    const provider = String(req?.provider || '');
+    const key = req && typeof req.key === 'string' && req.key.trim() ? req.key : aiKeys ? aiKeys.key(provider) : null;
+    if (!key) return { ok: false, message: '키를 넣어 주세요.' };
+    return AD.listModels(provider, key);
+  });
+  handle('aikeys:set', (req) => {
+    const b = aiKeysBook();
+    if (!b) return { ok: false, message: aiNow().message };
+    const r = b.setKey(String(req?.provider || ''), String(req?.key || ''), { model: String(req?.model || ''), overseasAck: req?.overseasAck === true });
+    if (r.ok) sendToShell('aikeys', aiKeysState());
+    return r.ok ? { ok: true, state: aiKeysState() } : r;
+  });
+  handle('aikeys:model', (req) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; const r = b.setModel(String(req?.provider || ''), String(req?.model || '')); if (r.ok) sendToShell('aikeys', aiKeysState()); return r.ok ? { ok: true, state: aiKeysState() } : r; });
+  handle('aikeys:use', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; const r = b.use(String(p || '')); refreshQuota(true); if (r.ok) sendToShell('aikeys', aiKeysState()); return r.ok ? { ok: true, state: aiKeysState() } : r; });
+  // ---------- 장부 금고(2.0): 지울 수 없는 변경 사슬을 대표 PC에 암호화 사본으로 ----------
+  handle('safe:state', () => safeState());
+  handle('safe:create', (req) => safeCreate(!!req?.shares));
+  handle('safe:confirm', (req) => safeConfirm(String(req?.typed || '')));
+  handle('safe:unlock', (req) => safeUnlock(Array.isArray(req?.phrases) ? req.phrases.map(String).slice(0, 3) : []));
+  handle('safe:backup', () => safeBackup('manual'));
+  handle('safe:anchor', (req) => setAnchorOn(!!req?.on));
+  on('safe:open-folder', () => { const d = safeDir(); if (d) { fs.mkdirSync(d, { recursive: true }); shell.openPath(d); } });
+  handle('aikeys:clear', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; b.clear(String(p || '')); sendToShell('aikeys', aiKeysState()); return { ok: true, state: aiKeysState() }; });
 
   // 일반 업무 모듈(1.0): 끌어다 놓은 파일을 이 PC에서 읽어 요약·표를 만든다(AI로 보내지 않음)
   handle('docs:read', async (req) => {
@@ -1134,7 +1586,7 @@ async function runRoutineSet(setId, reason) {
   if (!set) return { ok: false, message: '세트를 찾지 못했어요' };
   if (routineRunning || (agent && ['running', 'waiting', 'asking'].includes(agent.status))) return { ok: false, message: '다른 일을 하는 중이에요. 끝난 뒤 다시 해 주세요.' };
   if (!tabs || tabs.lockMode !== 'none') return { ok: false, message: '화면이 잠겨 있어 실행하지 않았어요' };
-  if (!config.aiEndpoint) return { ok: false, message: 'AI 서버 함수가 아직 연결되지 않았습니다.' };
+  { const a = aiNow(); if (!a.ok) return { ok: false, message: a.message }; }
   const blocks = b.blocksOf(setId);
   if (!blocks.length) return { ok: false, message: '세트에 마디가 없어요' };
   routineRunning = { id: set.id, name: set.name, reason, step: 0, total: blocks.length, waitNote: -1 };
@@ -1310,7 +1762,11 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
-    config = loadConfig();
+    // 내 ERP 연결(2.0): 앱에는 운영사 주소가 없다. 회사가 등록한 연결을 설정에 입힌다(없으면 ERP 없이 시작).
+    connBook = CONN.load(app.getPath('userData'));
+    conn = CONN.active(connBook);
+    config = CONN.applyToConfig(loadConfig(), conn);
+    ES.configure({ sessionKeys: config.erpSessionKeys });
     mods = M.load(app.getPath('userData'));
     // 시험·개발용: ERPAI_MODULES="erp=0,docs=1"처럼 이번 실행만 덮어쓰기(설치본에서는 쓰지 않음)
     if (!app.isPackaged && process.env.ERPAI_MODULES) {
@@ -1340,12 +1796,16 @@ if (!app.requestSingleInstanceLock()) {
     });
     setupSessions();
     setupIpc();
+    registerOfflineIpc();
     setupMenu();
     createWindow();
     // 개발 중 연기 시험(설치본에서는 쓰지 않음): 창을 띄운 뒤 탭 상태를 찍고 끝낸다
     if (!app.isPackaged && process.env.ERPAI_SMOKE) {
       setTimeout(async () => {
         const out = { modules: mods, erpTab: !!(tabs && tabs.erp()), tabs: tabs ? Array.from(tabs.tabs.values()).map((t) => t.kind) : [], erpWatcher: !!erpWatcher, guard: guard ? guard.state() : null, profile: profileState() };
+        if (tabs && tabs.erp()) out.erpOffline = await tabs.erp().view.webContents.executeJavaScript(`(async () => ({ bridge: typeof window.erpaiOffline, keys: window.erpaiOffline ? Object.keys(window.erpaiOffline).join(',') : '', url: location.href.slice(0, 40), save: window.erpaiOffline ? await window.erpaiOffline.save('erp-off:x:y', '{}') : null, own: window.erpaiOffline ? [await window.erpaiOffline.save('erp-off:' + ${JSON.stringify(String(config.erpSupabaseUrl || ''))} + ':00000000-0000-4000-8000-000000000001', '{\"v\":1}'), await window.erpaiOffline.load('erp-off:' + ${JSON.stringify(String(config.erpSupabaseUrl || ''))} + ':00000000-0000-4000-8000-000000000001')] : null, off: typeof OFF === 'undefined' ? null : !!window.ERPOFF }))()`).catch((err) => String(err));
+        const wt = tabs ? Array.from(tabs.tabs.values()).find((t) => t.kind === 'web') : null;
+        if (wt) out.webOffline = await wt.view.webContents.executeJavaScript('typeof window.erpaiOffline').catch((err) => String(err));
         if (process.env.ERPAI_SMOKE === 'local') { out.confirm = await confirmLocal(); out.profileAfter = profileState(); out.tasks = !!tasksBook(); out.vault = vault.status(); }
         if (process.env.ERPAI_SMOKE_DOC) {
           const f = process.env.ERPAI_SMOKE_DOC;
