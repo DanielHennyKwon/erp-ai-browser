@@ -226,3 +226,22 @@ test('앱 코드의 보내는 곳에 운영사 ERP·DB 주소가 없음(옛 연�
   assert.equal(cfg.aiEndpoint, undefined);
   assert.equal(cfg.erpPublishableKey, undefined);
 });
+
+test('ERP 없이도 회사 키로 AI(2026-12-18 사용자 결정 "회사 키로 열기"): 문서·세무 모듈이 같은 문을 지나고, 위쪽 표시는 지금 쓰는 AI', () => {
+  const { AiGate } = require('../src/main/ai-gate');
+  const M = require('../src/main/modules');
+  let d = null;
+  const g = new AiGate({ load: () => d, save: (v) => { d = JSON.parse(JSON.stringify(v)); } });
+  const mods = M.normalize({ erp: false });
+  const ai = { ok: true, provider: 'anthropic' };
+  assert.equal(g.before({ mods, request: { module: 'docs' }, profileId: 'local-1', ai }).code, 'ai_notice', '처음엔 사전 고지(AI 회사마다 한 번)');
+  g.ack('local-1', 'anthropic');
+  for (const module of ['docs', 'tax']) assert.equal(g.before({ mods, request: { module }, profileId: 'local-1', ai }).ok, true, `${module}: ERP 없이 회사 키로 보냄`);
+  const none = g.before({ mods, request: { module: 'docs' }, profileId: 'local-1', ai: { ok: false, code: 'no_ai', message: '키가 없어요.' } });
+  assert.equal(none.ok, false, '키가 없으면 보내지 않음');
+  const shell = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'renderer', 'shell.js'), 'utf8');
+  assert.doesNotMatch(shell, /ERP 서버 경유/, '옛 표시 문구 없음');
+  assert.match(shell, /AI_NAMES = \{ anthropic: 'Claude', openai: 'OpenAI', gemini: 'Gemini'/);
+  const main = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  assert.match(main, /aiConnected: aiNow\(\)\.ok, ai: aiKeysState\(\)\.current/);
+});

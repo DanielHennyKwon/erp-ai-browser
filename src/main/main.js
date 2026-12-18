@@ -241,7 +241,7 @@ function createWindow() {
   });
 
   shellView.webContents.once('did-finish-load', async () => {
-    sendToShell('init', { sidebarOpen, aiConnected: aiNow().ok, erpUrl: config.erpUrl, modules: M.publicState(mods), erp: erpOn(), profile: profileState(), connection: connPublic() });
+    sendToShell('init', { sidebarOpen, aiConnected: aiNow().ok, ai: aiKeysState().current, erpUrl: config.erpUrl, modules: M.publicState(mods), erp: erpOn(), profile: profileState(), connection: connPublic() });
     sendChatGpt();
     if (!erpOn()) {
       // ERP·회계 모듈이 꺼져 있으면(1.0) ERP 탭 없이 코어만으로 시작한다. 시작 탭(구글)을 앞에 띄운다.
@@ -1398,8 +1398,8 @@ function setupIpc() {
     if (r.ok) sendToShell('aikeys', aiKeysState());
     return r.ok ? { ok: true, state: aiKeysState() } : r;
   });
-  handle('aikeys:model', (req) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; const r = b.setModel(String(req?.provider || ''), String(req?.model || '')); return r.ok ? { ok: true, state: aiKeysState() } : r; });
-  handle('aikeys:use', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; const r = b.use(String(p || '')); refreshQuota(true); return r.ok ? { ok: true, state: aiKeysState() } : r; });
+  handle('aikeys:model', (req) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; const r = b.setModel(String(req?.provider || ''), String(req?.model || '')); if (r.ok) sendToShell('aikeys', aiKeysState()); return r.ok ? { ok: true, state: aiKeysState() } : r; });
+  handle('aikeys:use', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; const r = b.use(String(p || '')); refreshQuota(true); if (r.ok) sendToShell('aikeys', aiKeysState()); return r.ok ? { ok: true, state: aiKeysState() } : r; });
   // ---------- 장부 금고(2.0): 지울 수 없는 변경 사슬을 대표 PC에 암호화 사본으로 ----------
   handle('safe:state', () => safeState());
   handle('safe:create', (req) => safeCreate(!!req?.shares));
@@ -1407,7 +1407,7 @@ function setupIpc() {
   handle('safe:unlock', (req) => safeUnlock(Array.isArray(req?.phrases) ? req.phrases.map(String).slice(0, 3) : []));
   handle('safe:backup', () => safeBackup('manual'));
   on('safe:open-folder', () => { const d = safeDir(); if (d) { fs.mkdirSync(d, { recursive: true }); shell.openPath(d); } });
-  handle('aikeys:clear', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; b.clear(String(p || '')); return { ok: true, state: aiKeysState() }; });
+  handle('aikeys:clear', (p) => { const b = aiKeysBook(); if (!b) return { ok: false, message: aiNow().message }; b.clear(String(p || '')); sendToShell('aikeys', aiKeysState()); return { ok: true, state: aiKeysState() }; });
 
   // 일반 업무 모듈(1.0): 끌어다 놓은 파일을 이 PC에서 읽어 요약·표를 만든다(AI로 보내지 않음)
   handle('docs:read', async (req) => {
