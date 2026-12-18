@@ -32,8 +32,8 @@ test('운영사 키로 서명한 묶음만 통과(서명 없음·키 없음·모
   assert.equal(v.ok, true, v.message);
   assert.equal(v.version, '2026-12-18.4');
   assert.equal(v.files.length, 4);
-  assert.match(B.verify(make({ tamper: (b) => { b.sig = null; } }), [PUB]).message, /서명이 없는/);
-  assert.match(B.verify(make(), []).message, /등록되지 않았어요/);
+  assert.match(B.verify(make({ tamper: (b) => { b.sig = null; } }), [PUB]).message, /서명도 없는/);
+  assert.match(B.verify(make(), []).message, /지문 목록에 없는/);
   const other = crypto.generateKeyPairSync('ed25519').privateKey;
   assert.match(B.verify(make({ key: other }), [PUB]).message, /모르는 서명 키/);
   assert.match(B.verify(make({ tamper: (b) => { b.manifest = b.manifest.replace('2026-12-18.4', '2026-12-18.5'); } }), [PUB]).message, /서명이 맞지 않아요/);
@@ -88,6 +88,42 @@ test('Supabase에 설치 SQL: 회사 개인 토큰으로 api.supabase.com 그 �
   assert.equal(r.code, 'abcdef012345');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://api.supabase.com/v1/projects/abcdefghijklmnop/database/query');
+});
+
+test('서명 키 없이: 운영사 지문 목록에 있는 묶음만 통과, 파일이 하나라도 바뀌면 거절', () => {
+  const unsigned = make({ tamper: (b) => { b.sig = null; } });
+  const fp = B.fingerprint(JSON.parse(unsigned).manifest);
+  assert.match(fp, /^[0-9a-f]{64}$/);
+  const v = B.verify(unsigned, { keys: [], hashes: [fp] });
+  assert.equal(v.ok, true, v.message);
+  assert.equal(v.via, 'fingerprint');
+  assert.equal(v.fingerprint, fp);
+  // 목록에 없으면 거절(서명도 없음)
+  assert.match(B.verify(unsigned, { keys: [], hashes: ['0'.repeat(64)] }).message, /지문 목록에 없는/);
+  // 파일을 바꾸면: 목록 지문은 그대로라 파일 지문 검사에서 걸림
+  assert.match(B.verify(make({ tamper: (b) => { b.sig = null; b.files['index.html'] = Buffer.from('<script>evil()</script>').toString('base64'); } }), { hashes: [fp] }).message, /지문이 맞지 않아요: index.html/);
+  // 목록(버전)을 바꾸면 묶음 지문이 달라져 거절
+  assert.match(B.verify(make({ tamper: (b) => { b.sig = null; b.manifest = b.manifest.replace('2026-12-18.4', '2026-12-18.5'); } }), { hashes: [fp] }).message, /지문 목록에 없는/);
+  // 서명 키가 있으면 서명한 묶음도 계속 통과(옛 방식)
+  const s2 = B.verify(make(), { keys: [PUB], hashes: [] });
+  assert.equal(s2.via, 'signature');
+  // 공개 저장소 목록 읽기: 형식이 틀린 줄은 버림
+  assert.deepEqual(B.parseHashList(JSON.stringify({ v: 1, hashes: [{ sha256: fp.toUpperCase() }, { sha256: 'xyz' }, null] })), [fp]);
+  assert.deepEqual(B.parseHashList('nope'), []);
+  assert.deepEqual(B.parseHashList(JSON.stringify({ v: 2, hashes: [{ sha256: fp }] })), []);
+});
+
+test('지문 목록은 설치판 config.json과 운영사 공개 저장소(raw.githubusercontent.com)에서만', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  const fn = main.slice(main.indexOf('async function bundleTrust'), main.indexOf('// 묶음을 풀 회사:'));
+  assert.match(fn, /raw\\\.githubusercontent\\\.com/);
+  assert.match(fn, /redirect: 'error'/);
+  assert.match(fn, /!app\.isPackaged && process\.env\.ERPAI_BUNDLE_DEV_HASHES/);
+  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'), 'utf8'));
+  assert.equal(cfg.bundleHashesUrl, 'https://raw.githubusercontent.com/DanielHennyKwon/erp-ai-browser/main/bundle-hashes.json');
+  const list = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'bundle-hashes.json'), 'utf8'));
+  assert.equal(list.v, 1);
+  assert.ok(Array.isArray(list.hashes));
 });
 
 test('운영사 키는 앱과 함께 오는 config.json에서만, 토큰은 저장하지 않음', () => {
