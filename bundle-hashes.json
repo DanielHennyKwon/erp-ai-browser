@@ -1,0 +1,5 @@
+{
+  "v": 1,
+  "note": "서명 키 없이 설치를 허락하는 ERP 설치 묶음 지문(sha256) 목록. smb-tax-erp의 node scripts/build-bundle.mjs가 보여 주는 줄을 hashes에 넣어 main에 올리면, 브라우저가 그 묶음만 설치해요.",
+  "hashes": []
+}

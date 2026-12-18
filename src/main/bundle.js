@@ -28,8 +28,27 @@ function keyIdOf(pub) {
   return sha(pub.export({ format: 'der', type: 'spki' }).subarray(-32)).slice(0, 16);
 }
 
-// 묶음 읽기·검사. trustedKeys: 운영사 공개 키(base64, 32바이트) 목록
-function verify(text, trustedKeys = []) {
+// 지문: 목록(manifest) 글자 그대로의 sha256. 목록에 파일마다 sha256·크기가 있어 파일 하나만 바뀌어도 달라진다
+function fingerprint(manifest) {
+  return sha(Buffer.from(String(manifest), 'utf8'));
+}
+const HEX64 = /^[0-9a-f]{64}$/;
+// 공개 저장소 bundle-hashes.json 읽기: { v:1, hashes:[{ sha256, version }] }
+function parseHashList(text) {
+  try {
+    const j = JSON.parse(text);
+    if (!j || j.v !== 1 || !Array.isArray(j.hashes)) return [];
+    return j.hashes.map((h) => String((h && h.sha256) || '').toLowerCase()).filter((h) => HEX64.test(h)).slice(0, 500);
+  } catch {
+    return [];
+  }
+}
+
+// 묶음 읽기·검사. trust: 운영사 공개 키 목록(옛 방식) 또는 { keys, hashes }
+// 서명 키 없이(2026-12-18 사용자 결정 '둘 다 만들기'): 지문이 허용 목록에 있으면 서명 없이도 설치. 없으면 서명으로만.
+function verify(text, trust = []) {
+  const trustedKeys = Array.isArray(trust) ? trust : (trust && trust.keys) || [];
+  const hashes = new Set((Array.isArray(trust) ? [] : (trust && trust.hashes) || []).map((h) => String(h).toLowerCase()).filter((h) => HEX64.test(h)));
   if (typeof text !== 'string' || text.length > MAX_BYTES * 1.4) return { ok: false, message: '묶음 파일이 너무 크거나 형식이 아니에요.' };
   let b;
   try {
@@ -44,13 +63,20 @@ function verify(text, trustedKeys = []) {
   } catch {
     return { ok: false, message: '묶음 목록을 읽지 못했어요.' };
   }
-  // 서명: 등록된 운영사 키로만
-  const keys = (trustedKeys || []).map(pubFromRaw).filter(Boolean);
-  if (!b.sig || b.sig.alg !== 'ed25519' || typeof b.sig.value !== 'string') return { ok: false, signed: false, message: '운영사 서명이 없는 묶음이에요. 설치하지 않아요.' };
-  if (!keys.length) return { ok: false, signed: true, message: '이 브라우저에 운영사 서명 키가 아직 등록되지 않았어요. 설치하지 않아요.' };
-  const key = keys.find((k) => keyIdOf(k) === b.sig.keyId);
-  if (!key) return { ok: false, signed: true, message: '모르는 서명 키로 만든 묶음이에요. 설치하지 않아요.' };
-  if (!crypto.verify(null, Buffer.from(b.manifest, 'utf8'), key, Buffer.from(b.sig.value, 'base64'))) return { ok: false, signed: true, message: '운영사 서명이 맞지 않아요(중간에 바뀐 파일). 설치하지 않아요.' };
+  const fp = fingerprint(b.manifest);
+  let via = 'fingerprint';
+  if (!hashes.has(fp)) {
+    // 지문 목록에 없으면 운영사 서명으로만
+    via = 'signature';
+    const keys = (trustedKeys || []).map(pubFromRaw).filter(Boolean);
+    const sigOk = b.sig && b.sig.alg === 'ed25519' && typeof b.sig.value === 'string';
+    if (!sigOk && !keys.length) return { ok: false, signed: false, fingerprint: fp, message: '운영사 지문 목록에 없는 묶음이에요. 운영사가 올린 묶음인지 확인할 수 없어 설치하지 않아요.' };
+    if (!sigOk) return { ok: false, signed: false, fingerprint: fp, message: '운영사 지문 목록에도 없고 서명도 없는 묶음이에요. 설치하지 않아요.' };
+    if (!keys.length) return { ok: false, signed: true, fingerprint: fp, message: '운영사 지문 목록에 없는 묶음이에요(이 브라우저에는 서명 키도 없어요). 설치하지 않아요.' };
+    const key = keys.find((k) => keyIdOf(k) === b.sig.keyId);
+    if (!key) return { ok: false, signed: true, fingerprint: fp, message: '모르는 서명 키로 만든 묶음이에요. 설치하지 않아요.' };
+    if (!crypto.verify(null, Buffer.from(b.manifest, 'utf8'), key, Buffer.from(b.sig.value, 'base64'))) return { ok: false, signed: true, fingerprint: fp, message: '운영사 서명이 맞지 않아요(중간에 바뀐 파일). 설치하지 않아요.' };
+  }
   // 목록과 파일
   if (m.name !== 'smb-tax-erp' || !Array.isArray(m.files) || !m.files.length || m.files.length > MAX_FILES) return { ok: false, message: '묶음 목록이 이상해요.' };
   if (Object.keys(b.files).length !== m.files.length) return { ok: false, message: '목록에 없는 파일이 들어 있어요.' };
@@ -65,7 +91,7 @@ function verify(text, trustedKeys = []) {
     files.push({ path: f.path, buf });
   }
   if (!files.some((f) => f.path === 'index.html') || !files.some((f) => f.path === 'erp-config.js')) return { ok: false, message: '화면 파일이 빠졌어요.' };
-  return { ok: true, version: String(m.version), schema: String(m.schema || ''), built: String(m.built || ''), keyId: b.sig.keyId, files, installSql: m.sql && m.sql.install ? m.sql.install : null };
+  return { ok: true, version: String(m.version), schema: String(m.schema || ''), built: String(m.built || ''), keyId: via === 'signature' ? b.sig.keyId : '', via, fingerprint: fp, files, installSql: m.sql && m.sql.install ? m.sql.install : null };
 }
 
 // 회사 설정을 넣은 erp-config.js(공개 값뿐: 주소·공개 키). 서비스(비밀) 키는 연결 검사에서 이미 거절됨
@@ -178,4 +204,4 @@ async function runInstallSql({ token, conn, v, fetchImpl = fetch }) {
   return { ok: true, code };
 }
 
-module.exports = { FORMAT, verify, configJs, siteFiles, unpack, deployVercel, runInstallSql, projectRef, pubFromRaw, keyIdOf, okPath };
+module.exports = { FORMAT, verify, fingerprint, parseHashList, configJs, siteFiles, unpack, deployVercel, runInstallSql, projectRef, pubFromRaw, keyIdOf, okPath };

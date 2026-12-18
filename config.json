@@ -11,5 +11,7 @@
   "searchUrl": "https://www.google.com/search?q=",
   "maxPageChars": 20000,
   "allowChatGpt": false,
-  "bundleKeys": []
+  "bundleKeys": [],
+  "bundleHashes": [],
+  "bundleHashesUrl": "https://raw.githubusercontent.com/DanielHennyKwon/erp-ai-browser/main/bundle-hashes.json"
 }

@@ -772,6 +772,34 @@ function bundleKeys() {
   const dev = !app.isPackaged && process.env.ERPAI_BUNDLE_DEV_KEYS ? process.env.ERPAI_BUNDLE_DEV_KEYS.split(',') : [];
   return [...base, ...dev].filter((k) => typeof k === 'string' && k.length < 100);
 }
+// 서명 키 없이(2026-12-18 사용자 결정): 운영사 공개 저장소의 지문 목록(bundle-hashes.json, GitHub가 지킴)에 있는 묶음만.
+// 설치판에 든 목록 + 묶음을 고를 때 받아 오는 목록. 받지 못하면 설치판 목록만 쓴다.
+function packagedConfig() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'config.json'), 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+async function bundleTrust() {
+  const pc = packagedConfig();
+  const hashes = [...(Array.isArray(pc.bundleHashes) ? pc.bundleHashes : [])];
+  let fetched = 'none';
+  const url = String(pc.bundleHashesUrl || '');
+  if (/^https:\/\/raw\.githubusercontent\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+\.json$/.test(url)) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: 'error', cache: 'no-store' });
+      if (res.ok) {
+        hashes.push(...BUNDLE.parseHashList(await res.text()));
+        fetched = 'ok';
+      } else fetched = `http ${res.status}`;
+    } catch (err) {
+      fetched = String(err.message || err).slice(0, 80);
+    }
+  }
+  if (!app.isPackaged && process.env.ERPAI_BUNDLE_DEV_HASHES) hashes.push(...process.env.ERPAI_BUNDLE_DEV_HASHES.split(','));
+  return { keys: bundleKeys(), hashes, fetched };
+}
 // 묶음을 풀 회사: 화면에서 넣은 Supabase 주소·공개 키(서비스 키 거절). ERP 주소는 아직 없을 수 있음
 function bundleTarget(req) {
   const sb = String(req?.supabaseUrl || '').trim().replace(/\/+$/, '');
@@ -1510,9 +1538,11 @@ function setupIpc() {
     } catch (err) {
       return { ok: false, message: `파일을 읽지 못했어요: ${err.message || err}` };
     }
-    const v = BUNDLE.verify(text, bundleKeys());
+    const trust = await bundleTrust();
+    const v = BUNDLE.verify(text, trust);
     bundleLoaded = v.ok ? v : null;
-    return v.ok ? { ok: true, version: v.version, schema: v.schema, built: v.built, keyId: v.keyId, files: v.files.length } : v;
+    if (!v.ok && trust.fetched !== 'ok' && !v.signed) return { ...v, message: `${v.message} (운영사 지문 목록을 받지 못했어요: 인터넷 연결을 확인해 주세요)` };
+    return v.ok ? { ok: true, version: v.version, schema: v.schema, built: v.built, keyId: v.keyId, via: v.via, fingerprint: v.fingerprint, files: v.files.length } : v;
   });
   handle('bundle:unpack', (req) => {
     if (!bundleLoaded) return { ok: false, message: '먼저 묶음 파일을 골라 주세요.' };

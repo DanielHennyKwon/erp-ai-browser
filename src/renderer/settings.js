@@ -122,7 +122,7 @@ $('bdl-pick').addEventListener('click', async () => {
     return setMsg('bdl-msg', r.message || '', r.message ? 'bad' : '');
   }
   bundleReady(true);
-  $('bdl-info').textContent = `ERP ${r.version} · DB ${r.schema} · 파일 ${r.files}개 · 운영사 서명 ${r.keyId} 확인됨`;
+  $('bdl-info').textContent = `ERP ${r.version} · DB ${r.schema} · 파일 ${r.files}개 · ${r.via === 'signature' ? `운영사 서명 ${r.keyId} 확인됨` : `운영사 지문 목록에서 확인됨(${String(r.fingerprint || '').slice(0, 12)}…)`}`;
   setMsg('bdl-msg', '운영사 서명과 모든 파일 지문이 맞아요.', 'good');
 });
 $('bdl-unpack').addEventListener('click', async () => {
