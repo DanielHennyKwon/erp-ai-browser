@@ -19,6 +19,7 @@ const { VaultUi } = require('./vault-ui');
 const TG = require('./tax-guide');
 const RT = require('./tax-rates');
 const EG = require('./erp-guide');
+const FUND = require('./fund'); // 투자·운용 업종 묶음(2026-12-18 초안)
 const AT = require('./asset-tax');
 const G = require('./guard');
 const { GuardService } = require('./guard-service');
@@ -243,7 +244,7 @@ function createWindow() {
   });
 
   shellView.webContents.once('did-finish-load', async () => {
-    sendToShell('init', { sidebarOpen, aiConnected: aiNow().ok, ai: aiKeysState().current, erpUrl: config.erpUrl, modules: M.publicState(mods), erp: erpOn(), profile: profileState(), connection: connPublic() });
+    sendToShell('init', { sidebarOpen, aiConnected: aiNow().ok, ai: aiKeysState().current, erpUrl: config.erpUrl, modules: M.publicState(mods, indList()), erp: erpOn(), profile: profileState(), connection: connPublic() });
     sendChatGpt();
     if (!erpOn()) {
       // ERP·회계 모듈이 꺼져 있으면(1.0) ERP 탭 없이 코어만으로 시작한다. 시작 탭(구글)을 앞에 띄운다.
@@ -295,7 +296,9 @@ function startErpWatcher(erpTab) {
     config,
     getErpWebContents: () => tabs.erp()?.view.webContents || null,
     onChange: (info) => {
-      sendToShell('erp-session', { state: info.state, label: info.label, confirmed: !!(erpWatcher && erpWatcher.confirmedUserId()) });
+      sendToShell('erp-session', { state: info.state, label: info.label, confirmed: !!(erpWatcher && erpWatcher.confirmedUserId()), fund: fundApplicable() }); // 셸은 이 값과 투자·운용 모듈 켜짐을 함께 본다
+      // 업종 묶음 모듈 목록이 바뀌면(투자·운용 회사로 들어오거나 나가면) 모듈 화면도 다시 그린다
+      { const k = `${fundApplicable()}:${fundOn()}`; if (k !== fundShown) { fundShown = k; sendToShell('modules', { modules: M.publicState(mods, indList()), erp: erpOn(), profile: profileState() }); } }
       if (info.note) sendToShell('toast', info.note);
       if (chatgpt) { const before = chatgpt.uid; chatgpt.setUser(erpWatcher ? erpWatcher.confirmedUserId() : null); if (before !== chatgpt.uid) sendChatGpt(); }
       { const before = routineUid; routines(); if (before !== routineUid) sendRoutines(); }
@@ -351,6 +354,17 @@ function startFreshOn() {
 function erpConfirmed() {
   return !!(erpWatcher && erpWatcher.confirmedUserId());
 }
+
+// 투자·운용(2026-12-18 초안): 회사 ERP 메뉴에 투자·운용이 있고 ERP가 정한 업종이 투자·자산운용일 때만. 모르면 숨김.
+function fundCtx() {
+  const f = erpWatcher ? erpWatcher.fund() : null;
+  const id = erpWatcher && erpWatcher.identity;
+  return { erpOn: erpOn(), confirmed: erpConfirmed(), operator: !!(id && id.operator), nav: f ? f.nav : null, ind: f ? f.ind : null, tab: f ? f.tab : null };
+}
+const fundApplicable = () => FUND.applicable(fundCtx()); // 업종이 맞음(모듈 목록에 보임)
+const fundOn = () => FUND.visible({ ...fundCtx(), moduleOn: M.enabled(mods, 'fund') }); // 메뉴·AI 도움말까지 보임
+const indList = () => (fundApplicable() ? ['fund'] : []);
+let fundShown = null;
 
 // ---------- 구글 탭 ----------
 // 0.6.2의 오른쪽 창 설정(portalOpen)이 있으면 그대로 따른다.
@@ -1232,12 +1246,15 @@ function setupIpc() {
     if (['summarize', 'explain_erp', 'reconcile'].includes(want) && (!page || !page.text)) {
       return { ok: false, message: want === 'summarize' ? '읽을 글이 있는 페이지가 아닙니다.' : 'ERP 탭에서 읽을 글이 없습니다. 점검할 ERP 화면을 먼저 열어 주세요.' };
     }
+    // 투자·운용 화면(2026-12-18 초안): 업종이 맞고 모듈이 켜져 있을 때만 그 화면에 맞는 설명·점검 규칙(F1~F5)을 쓴다.
+    const fundScreen = (want === 'explain_erp' || want === 'reconcile') && page && fundOn() && FUND.isFundScreen(page.text);
+    const fundTab = fundScreen ? fundCtx().tab : null;
     if (want === 'explain_erp') {
       // 화면 종류(목록·입력·서식·계산표·대사표)에 맞게 먼저 말할 것을 붙인다.
-      question = EG.explainHint(page.text, fy) + (userQ ? `\n질문: ${userQ}` : '');
+      question = EG.explainHint(page.text, fy) + (fundScreen ? FUND.explainHint(page.text, fundTab) : '') + (userQ ? `\n질문: ${userQ}` : '');
     } else if (want === 'reconcile') {
       mode = 'chat';
-      question = EG.reconcileQuestion(page.text, userQ, fy);
+      question = fundScreen ? FUND.reconcileQuestion(page.text, userQ, fy, fundTab) : EG.reconcileQuestion(page.text, userQ, fy);
     } else if (want === 'tax_step') {
       const site = target ? TG.taxSiteOf(target.view.webContents.getURL()) : null;
       if (!site || !page || !page.text) return { ok: false, message: '홈택스나 위택스 화면을 띄운 탭에서 눌러 주세요.' };
@@ -1250,7 +1267,7 @@ function setupIpc() {
     // 세율·공제를 물으면 현행 법령으로 대조한 표를 함께 보낸다(0.6.5). AI가 옛 세율로 답하지 않게.
     const rateTax = mode === 'chat' ? RT.taxFor(userQ) : null;
     if (rateTax) question = `${question}\n아래 표는 현행 법령 원문으로 대조한 값입니다. 세율·공제는 이 표를 따르고 근거 조문을 함께 쓰세요. "확인 필요" 표시는 그렇게 밝혀 주세요.\n${RT.compact(rateTax, 1800)}`;
-    const module = want === 'tax_step' ? 'tax' : ['explain_erp', 'compare', 'reconcile'].includes(want) ? 'erp' : 'core';
+    const module = want === 'tax_step' ? 'tax' : fundScreen ? 'fund' : ['explain_erp', 'compare', 'reconcile'].includes(want) ? 'erp' : 'core';
     return askVia({ module, mode, question: question.slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null });
   });
 
@@ -1286,6 +1303,20 @@ function setupIpc() {
     return { ...r, daysLeft: AT.daysLeft(r.date, today) };
   });
   handle('asset:goal', (req) => (erpConfirmed() ? AT.agentGoal(String(req?.tax || ''), String(req?.type || '')) : ''));
+
+  // 투자·운용(2026-12-18 초안): 업종이 투자·자산운용이고 회사 ERP에 그 메뉴가 있을 때만. 계산·전표는 ERP 화면에서.
+  const fundLocked = () => (fundOn() ? null : { ok: false, locked: true, message: '이 회사 ERP에는 투자·운용 메뉴가 없어요.' });
+  handle('fund:menu', () => fundLocked() || { ok: true, ...FUND.menu(), tab: fundCtx().tab });
+  handle('fund:open', async (req) => {
+    if (fundLocked()) return fundLocked();
+    const erp = tabs.erp();
+    if (!erp) return { ok: false, message: 'ERP 탭이 열려 있지 않아요.' };
+    tabs.activate(erp.id);
+    let r = null;
+    try { r = await erp.view.webContents.executeJavaScript(FUND.openScript(String(req?.tab || '')), true); } catch { r = null; }
+    setTimeout(() => erpWatcher && erpWatcher.check(), 500);
+    return r && r.ok ? { ok: true } : { ok: false, message: 'ERP에서 투자·운용 화면을 열지 못했어요. 쉬운 화면이거나 이 메뉴 권한이 꺼져 있는지 ERP에서 확인해 주세요.' };
+  });
 
   // 홈택스·위택스 첫 화면만 새 탭으로 연다(다른 주소는 받지 않음).
   on('guide:open', (site) => {
@@ -1368,16 +1399,17 @@ function setupIpc() {
   handle('routines:run', (id) => runRoutineSet(String(id || ''), 'manual'));
 
   // ---------- 코어와 모듈(1.0) ----------
-  handle('modules:get', () => ({ modules: M.publicState(mods), erp: erpOn(), profile: profileState() }));
+  handle('modules:get', () => ({ modules: M.publicState(mods, indList()), erp: erpOn(), profile: profileState() }));
   handle('modules:set', async (req) => {
     const id = String(req?.id || '');
+    if (M.IND_IDS.includes(id) && !indList().includes(id)) return { ok: false, message: '이 회사에는 없는 모듈이에요.' }; // 업종 묶음 모듈은 업종이 맞을 때만
     let r;
     try {
       r = M.toggle(mods, id, !!req?.on);
     } catch (err) {
       return { ok: false, message: err.message || String(err) };
     }
-    if (!r.changed) return { ok: true, modules: M.publicState(mods) };
+    if (!r.changed) return { ok: true, modules: M.publicState(mods, indList()) };
     if (r.restart && win) {
       const ask = await dialog.showMessageBox(win, {
         type: 'question',
@@ -1389,7 +1421,7 @@ function setupIpc() {
         cancelId: 1,
         noLink: true,
       });
-      if (ask.response !== 0) return { ok: false, canceled: true, modules: M.publicState(mods) };
+      if (ask.response !== 0) return { ok: false, canceled: true, modules: M.publicState(mods, indList()) };
     }
     try {
       mods = M.save(app.getPath('userData'), r.mods);
@@ -1402,8 +1434,8 @@ function setupIpc() {
       app.exit(0);
       return { ok: true };
     }
-    sendToShell('modules', { modules: M.publicState(mods), erp: erpOn(), profile: profileState() });
-    return { ok: true, modules: M.publicState(mods) };
+    sendToShell('modules', { modules: M.publicState(mods, indList()), erp: erpOn(), profile: profileState() });
+    return { ok: true, modules: M.publicState(mods, indList()) };
   });
   handle('profile:confirm', () => confirmLocal());
   handle('profile:close', () => { closeLocal(); return { ok: true }; });

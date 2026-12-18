@@ -69,6 +69,9 @@ contextBridge.exposeInMainWorld('browserApi', {
   guideList: () => ipcRenderer.invoke('guide:list'),
   guideGet: (id) => ipcRenderer.invoke('guide:get', String(id || '')),
   assetMenu: () => ipcRenderer.invoke('asset:menu'),
+  // 투자·운용(2026-12-18 초안): 업종이 투자·자산운용인 회사에서만 쓰임
+  fundMenu: () => ipcRenderer.invoke('fund:menu'),
+  fundOpen: (tab) => ipcRenderer.invoke('fund:open', { tab: String(tab || '') }),
   assetView: (tax, type) => ipcRenderer.invoke('asset:view', { tax: String(tax || ''), type: String(type || '') }),
   assetDue: (tax, type, date) => ipcRenderer.invoke('asset:due', { tax: String(tax || ''), type: String(type || ''), date: String(date || '') }),
   assetGoal: (tax, type) => ipcRenderer.invoke('asset:goal', { tax: String(tax || ''), type: String(type || '') }),

@@ -18,6 +18,7 @@ function configure({ sessionKeys } = {}) {
   return SESSION_KEYS.slice();
 }
 const COMPANY_KEY = 'smbtax-curbiz';
+const FUND = require('./fund'); // 투자·운용 업종 묶음(2026-12-18 초안): ERP 메뉴에 있는지와 ERP가 정한 업종만 읽는다
 const FY_SELECT_ID = 'fySel'; // ERP 화면의 회계연도 고르기
 const ACTIVE = '이용중';
 
@@ -39,11 +40,13 @@ function readScript() {
     let fy = null;
     try { const f = document.getElementById(${JSON.stringify(FY_SELECT_ID)}); if (f && f.selectedOptions && f.selectedOptions[0]) fy = String(f.selectedOptions[0].text || '').replace(/\s+/g, ' ').trim().slice(0, 40) || null; } catch (e) {}
     if (!raw) return { loggedIn: false, company, fy };
+    let fund = null;
+    try { fund = ${FUND.READ_PART}; } catch (e) {}
     try {
       const v = JSON.parse(raw);
       const s = v && (v.access_token ? v : v.currentSession);
       if (!s || !s.access_token) return { loggedIn: false, company };
-      return { loggedIn: true, accessToken: s.access_token, expiresAt: s.expires_at || null, userId: s.user && s.user.id || null, company, fy };
+      return { loggedIn: true, accessToken: s.access_token, expiresAt: s.expires_at || null, userId: s.user && s.user.id || null, company, fy, fund };
     } catch (e) { return { loggedIn: false, company, fy }; }
   })()`;
 }
@@ -179,6 +182,11 @@ class ErpWatcher {
     return this.session && this.session.loggedIn ? this.session.fy || null : null;
   }
 
+  // 투자·운용(2026-12-18 초안): ERP 탭에서 읽은 { nav, ind, tab }. 로그인 전·모르면 null
+  fund() {
+    return this.session && this.session.loggedIn && this.session.fund ? { ...this.session.fund } : null;
+  }
+
   // 지금 회사 id (AI 요청에 실어 보냄)
   companyId() {
     return this.identity && this.identity.ok && this.identity.company ? this.identity.company.id : this.session?.company || null;
@@ -195,10 +203,19 @@ class ErpWatcher {
       // 회계연도는 화면에 고르기가 있을 때만 읽히므로, 안 보이면 마지막으로 본 값을 쓴다.
       if (!s.fy && this.session && this.session.fy && s.loggedIn) s.fy = this.session.fy;
       const fyChanged = !!(this.session && this.session.fy !== s.fy);
+      // 투자·운용(2026-12-18 초안): 같은 사람·같은 회사인데 메뉴가 안 그려진 순간이면 지난 값을 쓴다. 사람·회사가 바뀌면 처음부터.
+      s.fund = s.loggedIn ? FUND.normalizeRead(s.fund) : null;
+      const prevFund = sig === this.sig && this.session && this.session.fund;
+      if (s.fund && prevFund) {
+        if (s.fund.nav === null) s.fund.nav = prevFund.nav;
+        if (s.fund.ind === null) s.fund.ind = prevFund.ind;
+      }
+      const fundKey = (f) => (f ? `${f.nav}:${f.ind}:${f.tab}` : '');
+      const fundChanged = !!(this.session && fundKey(this.session.fund) !== fundKey(s.fund));
       this.session = s;
       const tokenChanged = s.loggedIn && this.identity && !this.identity.ok && this.identity.reason === 'expired';
       if (sig === this.sig && !tokenChanged) {
-        if (fyChanged && this.identity) this._emit(null);
+        if ((fyChanged || fundChanged) && this.identity) this._emit(null);
         return;
       }
       this.sig = sig;
