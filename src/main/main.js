@@ -44,6 +44,7 @@ const BUNDLE = require('./bundle'); // 설치 묶음 파일(2.0): 운영사 서�
 const VC = require('./vault-copies'); // 장부 금고 사본을 직원 PC에도(2.0): 대표 키로 잠긴 파일을 회사 Storage 거쳐 받아 보관만
 const ANCHOR = require('./anchor'); // 장부 금고 3층(2.0): 사슬 끝 지문을 비트코인 공개 타임스탬프에 하루 한 번
 const OC = require('./offline-copy'); // 끊겨도 PC에서 쓰기(2.0): ERP 화면 사본을 이 PC에 잠가 둠·장부 금고에서 다시 열기
+const ERPREM = require('./erp-remember'); // ERP '이 PC 기억하기' 기간에는 켤 때 ERP 로그인을 남김(2026-12-20)
 const ES = require('./erp-session');
 const os = require('node:os');
 
@@ -260,7 +261,8 @@ function createWindow() {
       return;
     }
     // 앞 사람이 남긴 ERP 로그인을 지우고 시작(보호 설정 '브라우저를 켤 때 ERP 로그인 지우기', 기본 켬)
-    const fresh = startFreshOn();
+    const keep = startFreshOn() && keepErpLoginOnStart();
+    const fresh = startFreshOn() && !keep;
     if (fresh) {
       try {
         await session.fromPartition(ERP_PARTITION).clearStorageData();
@@ -274,6 +276,7 @@ function createWindow() {
     startGuard();
     if (startTabsOn()) openStartTabs({ activate: false }); // ERP 화면은 그대로 두고 옆에 탭으로
     if (fresh) sendToShell('toast', '앞 사람이 남긴 ERP 로그인을 지웠어요. ERP에 로그인해 주세요.');
+    if (keep) sendToShell('toast', 'ERP에서 이 PC 기억하기를 켜 두어 ERP 로그인을 남겼어요. 잠금 화면에서 비밀번호를 넣어 주세요.');
     if (readUi().split) { toggleSplit(true, true); if (readUi().erpShrunk) tabs.setErpShrunk(true); } // 지난번에 2분할로 쓰던 PC면 그대로
     layout();
   });
@@ -346,6 +349,19 @@ function layout() {
 }
 
 // 보호 설정 파일(guard.json)에서 '브라우저를 켤 때 ERP 로그인 지우기'를 읽는다(보호 서비스가 뜨기 전이라 직접 읽음).
+function sharedPcOn() {
+  try {
+    return G.normalizeSettings(JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'guard.json'), 'utf8'))).sharedPc === true;
+  } catch {
+    return false;
+  }
+}
+// ERP '이 PC 기억하기' 기간이면 켤 때 ERP 로그인을 남긴다(여러 사람이 쓰는 PC는 빼고)
+function keepErpLoginOnStart() {
+  let origin = '';
+  try { origin = new URL(config.erpUrl).origin; } catch { /* 주소 없음 */ }
+  return ERPREM.keepOnStart(ERPREM.read(app.getPath('userData')), { sharedPc: sharedPcOn(), erpOrigin: origin });
+}
 function startFreshOn() {
   try {
     return G.normalizeSettings(JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'guard.json'), 'utf8'))).startFresh;
@@ -893,6 +909,12 @@ function registerOfflineIpc() {
   ipcMain.handle('erpoff:save', guardErp((key, text) => (OC.keyAllowed(key, config.erpSupabaseUrl) ? offlineCopies().save(key, String(text)) : { ok: false, message: '열쇠가 맞지 않아요' })));
   ipcMain.handle('erpoff:load', guardErp((key) => (OC.keyAllowed(key, config.erpSupabaseUrl) ? offlineCopies().load(key) : null)));
   ipcMain.handle('erpoff:clear', guardErp((key) => (OC.keyAllowed(key, config.erpSupabaseUrl) ? offlineCopies().clear(key) : { ok: false })));
+  ipcMain.handle('erp:remember', guardErp((until) => {
+    let origin = '';
+    try { origin = new URL(config.erpUrl).origin; } catch { return { ok: false }; }
+    if (sharedPcOn() && until !== null) return { ok: false, message: '여러 사람이 쓰는 PC라 기억하지 않아요' };
+    try { return { ok: true, rec: ERPREM.write(app.getPath('userData'), until === null ? null : String(until), origin) }; } catch (err) { return { ok: false, message: String(err.message || err) }; }
+  }));
   ipcMain.handle('erpoff:restore', guardErp(async () => {
     const st = safeState();
     if (!st.ok) return { ok: false, error: st.message };
@@ -1026,6 +1048,7 @@ function sendToShell(channel, payload) {
 async function clearErpLogin() {
   if (erpPopups) erpPopups.closeAll(); // 떼어 낸 ERP 보조 창도 닫는다(0.9.1)
   await session.fromPartition(ERP_PARTITION).clearStorageData();
+  try { ERPREM.write(app.getPath('userData'), null); } catch { /* 없으면 그만 */ }
   if (erpWatcher) erpWatcher.reset();
   if (vault) vault.setUser(null, null); // 보관함도 닫고 잠금을 처음으로
   const erp = tabs.erp();

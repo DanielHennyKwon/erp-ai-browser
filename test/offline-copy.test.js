@@ -69,7 +69,7 @@ test('ERP 탭에만 작은 통로를 붙이고, 메인은 ERP 탭·메인 프레
   assert.doesNotMatch(tabs, /erpPreload[^\n]*nodeIntegrationInSubFrames/, '하위 프레임에는 안 붙임');
   const pre = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload', 'erp-preload.js'), 'utf8');
   assert.match(pre, /exposeInMainWorld\('erpaiOffline'/);
-  assert.deepEqual([...pre.matchAll(/ipcRenderer\.invoke\('([a-z:]+)'/g)].map((m) => m[1]), ['erpoff:save', 'erpoff:load', 'erpoff:clear', 'erpoff:restore']);
+  assert.deepEqual([...pre.matchAll(/ipcRenderer\.invoke\('([a-z:]+)'/g)].map((m) => m[1]), ['erpoff:save', 'erpoff:load', 'erpoff:clear', 'erpoff:restore', 'erp:remember']);
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
   const fn = main.slice(main.indexOf('function senderIsErp'), main.indexOf('function registerOfflineIpc'));
   assert.match(fn, /event\.sender !== t\.view\.webContents/);
@@ -80,4 +80,5 @@ test('ERP 탭에만 작은 통로를 붙이고, 메인은 ERP 탭·메인 프레
   assert.equal((reg.match(/OC\.keyAllowed\(key, config\.erpSupabaseUrl\)/g) || []).length, 3);
   assert.match(reg, /showMessageBox/, '장부 금고에서 열기 전에 사람에게 물음');
   assert.match(main, /registerOfflineIpc\(\);/);
+  assert.match(reg, /ipcMain\.handle\('erp:remember', guardErp\(/, '이 PC 기억도 ERP 탭에서만 받음');
 });

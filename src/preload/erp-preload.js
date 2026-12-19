@@ -21,3 +21,11 @@ contextBridge.exposeInMainWorld('erpaiOffline', {
   },
   restoreRows: () => ipcRenderer.invoke('erpoff:restore'),
 });
+// 운영자 'ERP 이 PC 기억하기' 기간(ISO 날짜, 지우면 null). 켤 때 ERP 로그인을 지우는 보호 설정이 이 기간에는 로그인을 남긴다.
+contextBridge.exposeInMainWorld('erpaiRemember', {
+  set: (until) => {
+    const u = until === null ? null : str(until, 40);
+    if (until !== null && !u) return Promise.resolve(false);
+    return ipcRenderer.invoke('erp:remember', u).then((r) => !!(r && r.ok));
+  },
+});
