@@ -395,12 +395,18 @@ function openStartTabs({ activate = false, only = null, force = false } = {}) {
   if (activate && first) tabs.activate(first.id);
 }
 
-function startTabsMenu(pos) {
+async function startTabsMenu(pos) {
   if (!win) return;
   const list = ST.startTabsFrom(config);
+  // 세 웹앱(ERP·고전·보안) 로그인이 이 브라우저에 남아 있는지 한눈에(2026-12-19). 쿠키가 있는지만 보고 값은 쓰지 않는다.
+  const ses = session.fromPartition(WEB_PARTITION);
+  const st = await ST.loginStates(list, (url, name) => ses.cookies.get({ url, name }));
+  if (!win) return;
+  const erpRow = erpOn() ? [{ label: `ERP${erpWatcher && erpWatcher.confirmedUserId() ? ' · 로그인됨' : ' · 로그인 필요'}`, click: () => { const e = tabs && tabs.erp(); if (e) tabs.activate(e.id); } }] : [];
   const items = [
     { label: `${list.map((p) => p.name).join('·')} 탭 열기`, click: () => openStartTabs({ activate: true }) },
-    ...list.map((p) => ({ label: `${p.name}로 가기`, click: () => openStartTabs({ activate: true, only: p.url }) })),
+    ...erpRow,
+    ...list.map((p) => ({ label: `${p.name}로 가기${ST.loginLabel(st[p.url])}`, click: () => openStartTabs({ activate: true, only: p.url }) })),
     { type: 'separator' },
     {
       label: '시작할 때 이 탭들도 열기',
@@ -1190,7 +1196,7 @@ function setupIpc() {
 
   // 구글 탭(0.6.3)
   on('start-tabs:open', () => openStartTabs({ activate: true }));
-  on('start-tabs:menu', (pos) => startTabsMenu(pos));
+  on('start-tabs:menu', (pos) => { startTabsMenu(pos).catch(() => {}); });
 
   // 화면 2분할·탭 떼어 내기(0.7.0)
   on('split:toggle', () => toggleSplit());

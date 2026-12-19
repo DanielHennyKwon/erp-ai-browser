@@ -4,9 +4,12 @@
 // - 일반 탭이라 닫거나 다른 사이트로 옮길 수 있고, 로그인은 일반 탭 저장소(persist:web)를 같이 쓴다. ERP 저장소는 보이지 않는다.
 // - 보안(security.wonmundang.com)은 Vercel 배포 보호가 걸려 있어 처음엔 vercel.com 로그인 화면이 같은 탭에 뜬다(일반 탭이라 막지 않음).
 
+// loginCookie: 그 앱의 로그인이 이 브라우저(일반 탭 저장소)에 남아 있는지 볼 쿠키 이름. 있는지만 보고 값은 읽지 않는다.
+//  - 고전: 서버가 두는 로그인 유지 쿠키 gj_rt(HttpOnly, /api/session, 400일) — gojeon-web api/session.js
+//  - 보안: Vercel 배포 보호를 지나면 Vercel이 그 주소에 두는 쿠키 _vercel_jwt(Vercel 문서 기준, 실제 PC에서 확인 필요)
 const DEFAULT_START_TABS = [
-  { name: '고전', url: 'https://gojeon.wonmundang.com/' },
-  { name: '보안', url: 'https://security.wonmundang.com/' },
+  { name: '고전', url: 'https://gojeon.wonmundang.com/', loginCookie: { url: 'https://gojeon.wonmundang.com/api/session', name: 'gj_rt' } },
+  { name: '보안', url: 'https://security.wonmundang.com/', loginCookie: { url: 'https://security.wonmundang.com/', name: '_vercel_jwt' } },
   { name: '구글', url: 'https://www.google.com/' },
 ];
 
@@ -19,6 +22,24 @@ function startTabsFrom(config) {
     .map((p) => ({ name: String(p.name || '').slice(0, 20) || hostOf(p.url), url: p.url }));
   return ok.length ? ok : DEFAULT_START_TABS;
 }
+
+// 시작 탭마다 로그인이 남아 있는지(쿠키가 있는지만). getCookies(url, name) → Promise<쿠키 배열>.
+// 돌려줌: { [url]: true | false | null }  (null = 볼 쿠키가 없거나 읽지 못함)
+async function loginStates(list, getCookies) {
+  const out = {};
+  for (const p of list) {
+    if (!p.loginCookie) { out[p.url] = null; continue; }
+    try {
+      const got = await getCookies(p.loginCookie.url, p.loginCookie.name);
+      out[p.url] = Array.isArray(got) && got.length > 0;
+    } catch {
+      out[p.url] = null;
+    }
+  }
+  return out;
+}
+
+const loginLabel = (v) => (v === true ? ' · 로그인됨' : v === false ? ' · 로그인 필요' : '');
 
 function hostOf(url) {
   try {
@@ -36,4 +57,4 @@ function findTabFor(list, url) {
   return list.find((t) => t.kind === 'web' && t.startTab === url) || list.find((t) => t.kind === 'web' && (hostOf(t.url) === want || hostOf(t.url).endsWith('.' + want))) || null;
 }
 
-module.exports = { DEFAULT_START_TABS, startTabsFrom, hostOf, findTabFor };
+module.exports = { DEFAULT_START_TABS, startTabsFrom, hostOf, findTabFor, loginStates, loginLabel };
