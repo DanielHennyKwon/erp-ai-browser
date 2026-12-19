@@ -3,8 +3,10 @@
 // - 회사가 자기 Supabase(DB)와 자기 Vercel 등(화면)에 ERP를 설치하고, 그 주소와 공개 키를 여기에 등록한다.
 // - 공개 키(publishable·anon)만 받는다. 서비스 키(service_role·sb_secret)는 화면에 들어가면 안 되는 키라 거절한다.
 // - 설정은 이 PC의 앱 데이터 폴더 connections.json에만 둔다(공개 값뿐이라 암호화하지 않음).
-// - 옛 연결(옮기는 동안): 1.x에서 운영사 ERP를 쓰던 PC는 처음 한 번 '옛 운영사 ERP' 연결을 만들어 끊기지 않게 한다.
-//   새로 설치한 PC에는 만들지 않는다. 운영사 DB에서 회사 DB로 옮기기가 끝나면 다음 판에서 없앤다.
+// - 원문당 ERP(2026-12-19, 사용자 요청 "좌측에는 erp.wonmundang.com을 탭으로"): 처음 켠 PC는 원문당 ERP 연결 하나로 시작한다.
+//   1.x에서 운영사 ERP를 쓰던 PC도 같은 연결(id 'legacy')로 이어진다. 회사 자기 ERP는 설정에서 더해 바꿀 수 있다.
+//   (2026-12-18 '새로 설치한 PC는 자기 ERP만'을 바꾸는 부분이라 NEW_PC_DEFAULT 하나로 끌 수 있게 둔다.)
+// - 같은 ERP의 두 주소: erp.wonmundang.com(새 기본)과 smb-tax-erp.vercel.app(옛 주소)는 같은 화면·같은 DB라 둘 다 ERP로 본다.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,17 +15,35 @@ const crypto = require('node:crypto');
 const FILE = 'connections.json';
 const MAX = 20;
 
-// 1.x 설치본이 쓰던 운영사 ERP. 새 연결의 기본값이 아니고, 1.x에서 올라온 PC의 옮기는 동안 연결로만 쓴다.
+// 원문당 ERP(1.x 설치본이 쓰던 운영사 ERP와 같은 화면·같은 DB). 주소만 erp.wonmundang.com으로 바꿨다(2026-12-19).
+// id 'legacy'는 그대로 둔다: 이미 저장된 connections.json이 이 값으로 바뀌어 옛 주소 PC도 새 주소로 이어진다.
 const LEGACY = Object.freeze({
   id: 'legacy',
-  name: '옛 운영사 ERP (옮기기 전)',
-  erpUrl: 'https://smb-tax-erp.vercel.app/',
+  name: '원문당 ERP',
+  erpUrl: 'https://erp.wonmundang.com/',
   supabaseUrl: 'https://lfbctqzntqhmpsxlxjxo.supabase.co',
   publishableKey: 'sb_publishable_WKaDw1B9up00BsRet2UPGA_LAv5xfgi',
   storageKey: 'smb-tax-erp-auth',
   legacy: true,
 });
 const LEGACY_NOTE = '이 ERP의 자료는 아직 운영사 서버에 있어요. 회사 DB로 옮기면 운영사는 자료를 볼 수 없게 돼요.';
+
+// 처음 켠 PC(연결 파일이 없는 PC)를 원문당 ERP로 시작할지. false면 2.0 처음처럼 1.x를 쓰던 PC만 이어 준다.
+const NEW_PC_DEFAULT = true;
+
+// 같은 ERP의 다른 주소들. 한 묶음 안의 주소는 서로 ERP 주소로 본다(로그인 저장은 주소마다 따로라 새 주소에선 한 번 다시 로그인).
+const ERP_HOST_ALIASES = Object.freeze([Object.freeze(['erp.wonmundang.com', 'smb-tax-erp.vercel.app'])]);
+
+function altHostsFor(erpUrl) {
+  let host = '';
+  try {
+    host = new URL(String(erpUrl || '')).host;
+  } catch {
+    return [];
+  }
+  const group = ERP_HOST_ALIASES.find((g) => g.includes(host));
+  return group ? group.filter((h) => h !== host) : [];
+}
 
 const isLocalDev = (u) => u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname);
 
@@ -116,7 +136,7 @@ function usedLegacy(dir, fsImpl = fs) {
   return false;
 }
 
-function load(dir, { fsImpl = fs } = {}) {
+function load(dir, { fsImpl = fs, newPcDefault = NEW_PC_DEFAULT } = {}) {
   let d = null;
   try {
     d = JSON.parse(fsImpl.readFileSync(path.join(dir, FILE), 'utf8'));
@@ -124,9 +144,9 @@ function load(dir, { fsImpl = fs } = {}) {
     d = null;
   }
   if (d) return normalizeBook(d);
-  // 처음 켠 2.0: 1.x를 쓰던 PC면 옛 연결 하나로 시작(끊기지 않게). 새 PC는 빈 채로.
+  // 처음 켠 2.0: 원문당 ERP 연결 하나로 시작(1.x를 쓰던 PC는 끊기지 않게). NEW_PC_DEFAULT가 false면 1.x를 쓰던 PC만.
   const book = emptyBook();
-  if (usedLegacy(dir, fsImpl)) {
+  if (newPcDefault || usedLegacy(dir, fsImpl)) {
     book.list.push({ ...LEGACY });
     book.active = LEGACY.id;
     try {
@@ -187,6 +207,7 @@ function applyToConfig(base, conn) {
     cfg.erpSupabaseUrl = '';
     cfg.erpPublishableKey = '';
     cfg.erpSessionKeys = [];
+    cfg.erpAltHosts = [];
     cfg.erpConnection = null;
     return cfg;
   }
@@ -194,6 +215,7 @@ function applyToConfig(base, conn) {
   cfg.erpSupabaseUrl = conn.supabaseUrl;
   cfg.erpPublishableKey = conn.publishableKey;
   cfg.erpSessionKeys = [conn.storageKey || 'smb-tax-erp-auth'];
+  cfg.erpAltHosts = altHostsFor(conn.erpUrl); // 같은 ERP의 다른 주소(옛 주소 링크·북마크도 ERP 탭에서)
   cfg.erpConnection = { id: conn.id, name: conn.name, legacy: !!conn.legacy };
   // Supabase를 회사 도메인으로 쓰면(…supabase.co가 아니면) 그 호스트도 ERP 탭 안 주소로 본다.
   try {
@@ -244,4 +266,4 @@ async function test(input, fetchImpl = fetch) {
   return { ok: checks.every((x) => x.ok), checks, conn: { name: c.name, erpUrl: c.erpUrl, supabaseUrl: c.supabaseUrl } };
 }
 
-module.exports = { LEGACY, LEGACY_NOTE, FILE, classifyKey, validate, load, save, active, upsert, remove, activate, applyToConfig, publicState, test, usedLegacy, normalizeBook };
+module.exports = { LEGACY, LEGACY_NOTE, NEW_PC_DEFAULT, ERP_HOST_ALIASES, altHostsFor, FILE, classifyKey, validate, load, save, active, upsert, remove, activate, applyToConfig, publicState, test, usedLegacy, normalizeBook };

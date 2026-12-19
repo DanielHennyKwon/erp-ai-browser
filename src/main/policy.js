@@ -10,13 +10,18 @@ function parseUrl(raw) {
   }
 }
 
-// config: { erpUrl, erpExtraHostSuffixes }
+// ERP 본 화면 호스트인지: 연결한 ERP 주소, 또는 같은 ERP의 다른 주소(erpAltHosts, 2026-12-19: 새 주소·옛 주소 둘 다)
+function isErpHost(u, erp, config) {
+  return u.host === erp.host || (Array.isArray(config.erpAltHosts) && config.erpAltHosts.includes(u.host));
+}
+
+// config: { erpUrl, erpAltHosts, erpExtraHostSuffixes }
 function isErpUrl(raw, config) {
   const u = parseUrl(raw);
   if (!u || u.protocol !== 'https:') return false;
   const erp = parseUrl(config.erpUrl);
   if (!erp) return false;
-  if (u.host === erp.host) return true;
+  if (isErpHost(u, erp, config)) return true;
   // ERP의 간편 로그인(카카오·네이버·구글) 화면은 ERP 탭 안에서 열고 돌아온다(0.7.1). 정확히 같은 호스트만
   if ((config.erpLoginHosts || []).includes(u.host)) return true;
   const suffixes = config.erpExtraHostSuffixes || [];
@@ -27,7 +32,19 @@ function isErpUrl(raw, config) {
 function isErpAppUrl(raw, config) {
   const u = parseUrl(raw);
   const erp = parseUrl(config.erpUrl);
-  return !!(u && erp && u.protocol === 'https:' && u.host === erp.host);
+  return !!(u && erp && u.protocol === 'https:' && isErpHost(u, erp, config));
+}
+
+// 같은 ERP의 다른 주소(옛 주소 등)를 지금 연결한 ERP 주소로 바꾼다. 로그인 저장이 주소마다 따로라,
+// ERP 탭은 늘 한 주소에 머물러야 로그인이 풀리지 않는다. 다른 주소가 아니면 그대로 돌려준다.
+function toErpHost(raw, config) {
+  const u = parseUrl(raw);
+  const erp = parseUrl(config.erpUrl);
+  if (!u || !erp || u.protocol !== 'https:' || u.host === erp.host) return raw;
+  if (!(Array.isArray(config.erpAltHosts) && config.erpAltHosts.includes(u.host))) return raw;
+  u.protocol = erp.protocol;
+  u.host = erp.host;
+  return u.toString();
 }
 
 function isWebUrl(raw) {
@@ -62,4 +79,4 @@ function uniqueName(name, exists) {
   return `${base} (${Date.now()})${ext}`;
 }
 
-module.exports = { isErpUrl, isErpAppUrl, isWebUrl, normalizeInput, uniqueName };
+module.exports = { isErpUrl, isErpAppUrl, toErpHost, isWebUrl, normalizeInput, uniqueName };

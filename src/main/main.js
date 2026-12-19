@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, dialog, clipboard, safeStorage, powerMonitor, screen, Notification } = require('electron');
 const { TabManager, ERP_PARTITION, WEB_PARTITION } = require('./tabs');
-const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, uniqueName } = require('./policy');
+const { normalizeInput, isWebUrl, isErpUrl, isErpAppUrl, toErpHost, uniqueName } = require('./policy');
 const { readPageText, askAI, askQuota } = require('./ai');
 const { ErpWatcher } = require('./erp-session');
 const { readTables, defaultFileName } = require('./tables');
@@ -370,7 +370,7 @@ const fundOn = () => FUND.visible({ ...fundCtx(), moduleOn: M.enabled(mods, 'fun
 const indList = () => (fundApplicable() ? ['fund'] : []);
 let fundShown = null;
 
-// ---------- 구글 탭 ----------
+// ---------- 시작 탭(고전·보안·구글) ----------
 // 0.6.2의 오른쪽 창 설정(portalOpen)이 있으면 그대로 따른다.
 function startTabsOn() {
   const ui = readUi();
@@ -386,7 +386,10 @@ function openStartTabs({ activate = false, only = null, force = false } = {}) {
   for (const p of ST.startTabsFrom(config)) {
     if (only && p.url !== only) continue;
     let t = ST.findTabFor(Array.from(tabs.tabs.values()), p.url);
-    if (!t) t = tabs.createWebTab(p.url, { activate: false });
+    if (!t) {
+      t = tabs.createWebTab(p.url, { activate: false });
+      if (t) t.startTab = p.url; // 로그인 화면으로 옮겨 가도 같은 시작 탭으로 찾게
+    }
     if (!first) first = t;
   }
   if (activate && first) tabs.activate(first.id);
@@ -405,7 +408,7 @@ function startTabsMenu(pos) {
       checked: startTabsOn(),
       click: (item) => {
         writeUi({ startTabs: !!item.checked });
-        sendToShell('toast', item.checked ? '다음부터 시작할 때 구글 탭도 열어요' : '다음부터 시작할 때는 ERP 탭만 열어요');
+        sendToShell('toast', item.checked ? `다음부터 시작할 때 ${list.map((p) => p.name).join('·')} 탭도 열어요` : '다음부터 시작할 때는 ERP 탭만 열어요');
       },
     },
   ];
@@ -422,8 +425,9 @@ function toggleSplit(force, quiet = false) {
   const on = typeof force === 'boolean' ? force : !tabs.split;
   const ok = tabs.setSplit(on);
   if (on && !ok) {
-    // 오른쪽에 둘 일반 탭이 없으면 구글(시작 탭 첫째) 또는 빈 탭을 연다
-    const first = ST.startTabsFrom(config)[0];
+    // 오른쪽에 둘 일반 탭이 없으면 구글(없으면 시작 탭 첫째) 또는 빈 탭을 연다
+    const st = ST.startTabsFrom(config);
+    const first = st.find((p) => p.name === '구글') || st[0];
     tabs.createWebTab(first ? first.url : 'about:blank');
   }
   writeUi({ split: tabs.split });
@@ -870,7 +874,7 @@ function senderIsErp(event) {
     if (!t || !conn || event.sender !== t.view.webContents) return false;
     const fr = event.senderFrame;
     if (!fr || fr !== event.sender.mainFrame) return false;
-    return new URL(fr.url).origin === new URL(config.erpUrl).origin;
+    return new URL(fr.url).origin === new URL(config.erpUrl).origin || isErpAppUrl(fr.url, config); // 같은 ERP의 다른 주소(https)도
   } catch {
     return false;
   }
@@ -1776,7 +1780,7 @@ async function runRoutineSet(setId, reason) {
     let tab = null;
     if (set.startUrl) {
       tab = isErpAppUrl(set.startUrl, config) ? tabs.erp() : tabs.createWebTab(set.startUrl);
-      if (tab && isErpAppUrl(set.startUrl, config) && tab.view.webContents.getURL() !== set.startUrl) tab.view.webContents.loadURL(set.startUrl).catch(() => {});
+      if (tab && isErpAppUrl(set.startUrl, config) && tab.view.webContents.getURL() !== set.startUrl) tab.view.webContents.loadURL(toErpHost(set.startUrl, config)).catch(() => {});
       if (tab) {
         tabs.activate(tab.id);
         await waitLoaded(tab.view.webContents);

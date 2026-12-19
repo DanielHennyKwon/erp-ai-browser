@@ -459,9 +459,14 @@ test('북마크(0.6.3): 크롬 JSON·HTML 가져오기도 북마크바를 북마
   assert.equal(v.barItems(), null);
 });
 
-test('구글 탭(0.6.3, 0.9.1부터 구글만): 기본 탭, 설정, 이미 열린 탭 찾기', () => {
+test('시작 탭(0.6.3, 2026-12-19부터 고전·보안·구글): 기본 탭, 설정, 이미 열린 탭 찾기', () => {
   const ST = require('../src/main/start-tabs');
-  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.name), ['구글']);
+  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.name), ['고전', '보안', '구글'], 'ERP 탭 다음 순서');
+  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.url), ['https://gojeon.wonmundang.com/', 'https://security.wonmundang.com/', 'https://www.google.com/']);
+  // 보안 탭이 vercel.com 로그인 화면으로 옮겨 가 있어도 같은 탭으로 찾는다(두 번 열지 않게)
+  const sec = { kind: 'web', url: 'https://vercel.com/login?next=x', startTab: 'https://security.wonmundang.com/' };
+  assert.equal(ST.findTabFor([sec], 'https://security.wonmundang.com/'), sec);
+  assert.equal(ST.findTabFor([sec], 'https://gojeon.wonmundang.com/'), null, '고전과 보안은 다른 탭');
   assert.deepEqual(ST.startTabsFrom({ startTabs: [{ name: 'A', url: 'http://a' }] }), ST.DEFAULT_START_TABS, 'https만');
   assert.deepEqual(ST.startTabsFrom({ portalPanes: [{ name: 'B', url: 'https://b.example/' }] }).map((p) => p.url), ['https://b.example/'], '0.6.2 설정 이어 쓰기');
   const tabs = [

@@ -3,7 +3,7 @@
 // ERP 탭은 'persist:erp' 파티션, 일반 탭은 'persist:web' 파티션을 써서 쿠키·저장소를 나눈다.
 
 const { WebContentsView } = require('electron');
-const { isErpUrl, isErpAppUrl, isWebUrl } = require('./policy');
+const { isErpUrl, isErpAppUrl, isWebUrl, toErpHost } = require('./policy');
 
 const ERP_PARTITION = 'persist:erp';
 const WEB_PARTITION = 'persist:web';
@@ -299,7 +299,7 @@ class TabManager {
     if (isErpAppUrl(url, this.config)) {
       const erp = this.erp();
       if (erp) {
-        erp.view.webContents.loadURL(url).catch(() => {});
+        erp.view.webContents.loadURL(toErpHost(url, this.config)).catch(() => {}); // 옛 주소 링크도 지금 ERP 주소로
         this.activate(erp.id);
         return;
       }
@@ -328,7 +328,7 @@ class TabManager {
       this.open(url, { fromKind: 'web' });
       return;
     }
-    tab.view.webContents.loadURL(url).catch(() => {});
+    tab.view.webContents.loadURL(tab.kind === 'erp' ? toErpHost(url, this.config) : url).catch(() => {});
   }
 
   // ---------- 이벤트 연결 ----------
@@ -361,7 +361,12 @@ class TabManager {
     // ERP 탭: ERP·Supabase 주소 밖으로 나가면 막고 일반 탭으로 넘긴다.
     // 일반 탭: ERP 본 화면 주소로 가면 막고 ERP 탭으로 넘긴다.
     const guard = (event, url) => {
-      if (tab.kind === 'erp' && !isErpUrl(url, config)) {
+      const canon = tab.kind === 'erp' ? toErpHost(url, config) : url;
+      if (canon !== url) {
+        // ERP 탭이 같은 ERP의 다른 주소(옛 주소)로 가려 하면 지금 주소로 바꿔 연다(로그인이 주소마다 따로라)
+        event.preventDefault();
+        wc.loadURL(canon).catch(() => {});
+      } else if (tab.kind === 'erp' && !isErpUrl(url, config)) {
         event.preventDefault();
         if (isWebUrl(url)) this.createWebTab(url);
       } else if (tab.kind === 'web' && isErpAppUrl(url, config)) {

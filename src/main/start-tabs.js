@@ -1,9 +1,12 @@
 'use strict';
-// 구글 탭(0.6.3, 0.9.1부터 구글만): 오른쪽 창 대신 보통 일반 탭으로 연다.
-// - 켜면 ERP 탭 옆에 새 탭으로 열리고(ERP 화면은 그대로), [구글] 단추로 다시 열거나 그 탭으로 갈 수 있다.
-// - 일반 탭이라 로그인은 일반 탭 저장소(persist:web)를 같이 쓴다. ERP 저장소는 보이지 않는다.
+// 시작 탭(0.6.3 구글 탭, 2026-12-19부터 고전·보안·구글): 오른쪽 창 대신 보통 일반 탭으로 연다.
+// - 켜면 ERP 탭(맨 왼쪽) 옆에 이 순서로 새 탭이 열리고(ERP 화면은 그대로), [시작 탭] 단추로 다시 열거나 그 탭으로 갈 수 있다.
+// - 일반 탭이라 닫거나 다른 사이트로 옮길 수 있고, 로그인은 일반 탭 저장소(persist:web)를 같이 쓴다. ERP 저장소는 보이지 않는다.
+// - 보안(security.wonmundang.com)은 Vercel 배포 보호가 걸려 있어 처음엔 vercel.com 로그인 화면이 같은 탭에 뜬다(일반 탭이라 막지 않음).
 
 const DEFAULT_START_TABS = [
+  { name: '고전', url: 'https://gojeon.wonmundang.com/' },
+  { name: '보안', url: 'https://security.wonmundang.com/' },
   { name: '구글', url: 'https://www.google.com/' },
 ];
 
@@ -25,11 +28,12 @@ function hostOf(url) {
   }
 }
 
-// 이미 열린 일반 탭 가운데 그 사이트의 탭(같은 이름이거나 그 아래 주소)
+// 이미 열린 일반 탭 가운데 그 사이트의 탭(같은 이름이거나 그 아래 주소).
+// 시작 탭으로 연 탭은 로그인 화면(예: 보안 탭의 vercel.com 로그인)으로 잠시 옮겨 가 있어도 같은 탭으로 본다(startTab 표시).
 function findTabFor(list, url) {
   const want = hostOf(url);
   if (!want) return null;
-  return list.find((t) => t.kind === 'web' && (hostOf(t.url) === want || hostOf(t.url).endsWith('.' + want))) || null;
+  return list.find((t) => t.kind === 'web' && t.startTab === url) || list.find((t) => t.kind === 'web' && (hostOf(t.url) === want || hostOf(t.url).endsWith('.' + want))) || null;
 }
 
 module.exports = { DEFAULT_START_TABS, startTabsFrom, hostOf, findTabFor };
