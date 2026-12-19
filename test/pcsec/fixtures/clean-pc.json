@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "collectedAt": "2026-12-18T23:00:00.000Z",
+  "errors": {},
+  "env": { "isElevated": true, "userName": "lee", "userSid": "S-1-5-21-9-8-7-1001", "userProfile": "C:\\Users\\lee", "localAppData": "C:\\Users\\lee\\AppData\\Local", "appData": "C:\\Users\\lee\\AppData\\Roaming", "documents": "C:\\Users\\lee\\OneDrive\\문서", "desktop": "C:\\Users\\lee\\OneDrive\\바탕 화면", "sessionName": "Console", "psVersion": "5.1" },
+  "os": { "caption": "Microsoft Windows 11 Pro", "version": "10.0.26200", "build": "26200", "ubr": 7462, "editionId": "Professional", "displayVersion": "25H2", "productType": 1 },
+  "hotfixes": [ { "id": "KB5070001", "installedOn": "2026-12-10" } ],
+  "defender": { "amServiceEnabled": true, "antivirusEnabled": true, "realTimeProtectionEnabled": true, "isTamperProtected": true, "signatureAgeDays": 0, "signatureLastUpdated": "2026-12-18T01:00:00Z" },
+  "defenderPrefs": { "puaProtection": 1, "controlledFolderAccess": 1 },
+  "avProducts": [ { "name": "Windows Defender", "productState": 397568 } ],
+  "firewall": [ { "name": "Domain", "enabled": true }, { "name": "Private", "enabled": true }, { "name": "Public", "enabled": true } ],
+  "bitlocker": { "mountPoint": "C:", "protectionStatus": "On", "volumeStatus": "FullyEncrypted", "encryptionPercentage": 100 },
+  "uac": { "enableLUA": 1, "consentPromptBehaviorAdmin": 5, "promptOnSecureDesktop": 1, "inactivityTimeoutSecs": 600 },
+  "localUsers": [
+    { "name": "Administrator", "sid": "S-1-5-21-9-8-7-500", "enabled": false, "passwordRequired": true, "lastLogon": null },
+    { "name": "Guest", "sid": "S-1-5-21-9-8-7-501", "enabled": false, "passwordRequired": false, "lastLogon": null },
+    { "name": "lee", "sid": "S-1-5-21-9-8-7-1001", "enabled": true, "passwordRequired": true, "lastLogon": "2026-12-18" }
+  ],
+  "admins": [ { "name": "PC02\\admin2", "sid": "S-1-5-21-9-8-7-1005", "source": "Local", "objectClass": "User" } ],
+  "autologon": { "autoAdminLogon": "0", "hasDefaultPassword": false },
+  "screenLock": { "screenSaveActive": "1", "screenSaverIsSecure": "1", "screenSaveTimeOut": "600" },
+  "rdp": { "fDenyTSConnections": 1, "userAuthentication": 1 },
+  "smb": { "enableSMB1Protocol": false },
+  "shares": [ { "name": "ADMIN$", "path": "C:\\Windows", "special": true, "access": null } ],
+  "installed": [
+    { "name": "WinRAR 7.13 (64-bit)", "version": "7.13.0", "publisher": "win.rar GmbH", "installDate": "20250801" },
+    { "name": "7-Zip 25.01 (x64)", "version": "25.01", "publisher": "Igor Pavlov", "installDate": "20250901" },
+    { "name": "MagicLine4NX", "version": "1.0.0.31", "publisher": "DreamSecurity", "installDate": "20251201" }
+  ],
+  "backup": { "fileHistoryConfigured": false, "documentsInOneDrive": true, "desktopInOneDrive": true }
+}

@@ -1,0 +1,20 @@
+{
+  "_asOf": "2026-12-19",
+  "_note": "이름(정규식)으로 찾고, fixedIn 보다 낮은 판이면 취약으로 봅니다. 새 공지가 나오면 이 파일만 고칩니다.",
+  "general": [
+    { "id": "winrar", "name": "WinRAR", "match": "^WinRAR", "fixedIn": "7.13", "why": "압축 파일을 열기만 해도 악성 파일이 시작 폴더에 들어가는 취약점(CVE-2025-8088)", "source": "RARLAB 7.13 변경 내역" },
+    { "id": "7zip", "name": "7-Zip", "match": "^7-Zip", "fixedIn": "25.00", "why": "압축 해제 경로 조작 취약점(CVE-2025-11001·11002)", "source": "7-Zip 25.00 변경 내역" },
+    { "id": "flash", "name": "Adobe Flash Player", "match": "Adobe Flash Player", "fixedIn": null, "why": "2020년 지원 종료, 보안 업데이트 없음", "source": "Adobe" },
+    { "id": "java8-old", "name": "Java 8 (구 판)", "match": "^Java 8 Update", "fixedIn": null, "versionRule": "java8-update-lt-401", "why": "오래된 Java 8 업데이트는 원격 실행 취약점이 많음", "source": "Oracle CPU" }
+  ],
+  "korean": [
+    { "id": "magicline4nx", "name": "MagicLine4NX", "match": "MagicLine4NX", "fixedIn": "1.0.0.31", "why": "1.0.0.30 이하 원격 실행 취약점, 북한 연계 공격에 악용", "source": "https://asec.ahnlab.com/en/91159/ (2025-11)" },
+    { "id": "vestcert", "name": "VestCert", "match": "VestCert", "fixedIn": "2.5.30", "why": "2.3.6~2.5.29 원격 실행 취약점", "source": "http://www.boannews.com/news/articleView.html?idxno=115327 (2023-03)" },
+    { "id": "anysign4pc", "name": "AnySign4PC", "match": "AnySign4PC", "fixedIn": "1.1.4.4", "why": "1.1.4.3 이하 취약점", "source": "https://asec.ahnlab.com/en/87004/ (2025-03)" },
+    { "id": "touchen-nxkey", "name": "TouchEn nxKey", "match": "TouchEn nxKey", "fixedIn": "1.0.0.90", "why": "1.0.0.89 이하 취약점", "source": "https://asec.ahnlab.com/en/87004/ (2025-03)" },
+    { "id": "crossex", "name": "CrossEX", "match": "^CrossEX", "fixedIn": "1.0.2.17", "why": "1.0.2.16 이하 취약점", "source": "https://asec.ahnlab.com/en/87004/ (2025-03)" },
+    { "id": "inisafe-crossweb", "name": "INISAFE CrossWeb EX", "match": "INISAFE CrossWeb EX", "fixedIn": "3.3.2.41", "why": "3.3.2.40 이하 취약점, 북한 연계 공격에 악용(2023)", "source": "2023 KISA 공지(원문 확인 필요)", "unverified": true }
+  ],
+  "remoteTools": ["AnyDesk", "TeamViewer", "RustDesk", "Splashtop", "Chrome Remote Desktop", "Supremo", "UltraViewer", "AnyViewer", "RemoteView", "LogMeIn", "ScreenConnect", "ConnectWise Control", "Ammyy"],
+  "aiTools": ["ChatGPT", "Claude", "Cursor", "GitHub Copilot", "Windsurf", "Ollama", "LM Studio", "Perplexity", "Gemini", "Codex"]
+}

@@ -1,0 +1,17 @@
+{
+  "secretFiles": [
+    { "path": "~\\source\\smb-erp\\.env", "kind": ".env 파일", "inRepo": true, "ignored": false },
+    { "path": "~\\Documents\\키\\cert.pfx", "kind": "인증서 묶음(.pfx/.p12)", "inRepo": false, "ignored": null }
+  ],
+  "tokenHits": [ { "path": "~\\source\\smb-erp\\scripts\\deploy.ps1", "kind": "GitHub 토큰", "line": 12 } ],
+  "npkiCopies": [ { "path": "~\\OneDrive\\바탕 화면\\인증서\\NPKI\\yessign\\USER\\cn=홍길동" } ],
+  "sshKeys": [ { "path": "~\\.ssh\\id_ed25519", "encrypted": false } ],
+  "plainCreds": [ { "path": "~\\.git-credentials", "kind": "Git 비밀번호·토큰 평문 저장", "severity": "fail" }, { "path": "~\\AppData\\Roaming\\Claude\\claude_desktop_config.json", "kind": "AI 도구 연결(MCP) 설정 속 토큰 1개", "severity": "warn", "servers": ["github"] } ],
+  "aiAgentSettings": [ { "path": "~\\.claude\\settings.json", "issue": "확인 없이 모든 명령 실행(bypassPermissions)", "severity": "fail" } ],
+  "aiConfigDirs": [".claude"],
+  "extensions": [
+    { "browser": "Chrome", "profile": "Default", "id": "aaaabbbbccccdddd", "name": "무료 번역 도우미", "version": "3.1.0", "risky": ["모든 사이트 읽기·바꾸기", "cookies"] },
+    { "browser": "웨일", "profile": "Default", "id": "eeeeffffgggghhhh", "name": "PDF 보기", "version": "1.0", "risky": [] }
+  ],
+  "stats": { "files": 18234, "truncated": false, "roots": ["~\\Desktop", "~\\Documents", "~\\source"] }
+}

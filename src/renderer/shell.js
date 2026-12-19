@@ -1360,6 +1360,7 @@ function renderShared(v) {
 $('guard-btn').addEventListener('click', () => openGuard().catch((err) => toast(`오류: ${err.message || err}`)));
 $('guard-close').addEventListener('click', () => showPane('ask'));
 $('guard-lock-now').addEventListener('click', () => api.guardLock());
+$('pcsec-open').addEventListener('click', () => api.pcsecOpen());
 $('guard-clear-web').addEventListener('click', async () => {
   if (!confirm('일반 탭을 모두 닫고 일반 탭 로그인(구글 등 쿠키)을 지울까요? ERP 로그인은 그대로입니다.')) return;
   const r = await api.guardClearWeb();

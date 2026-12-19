@@ -16,6 +16,7 @@ const { makeSafeStorageCipher, ProfileStore, profileKey } = require('./vault/sto
 const { RoutineBook } = require('./routines');
 const { TaskBook } = require('./tasks');
 const { VaultUi } = require('./vault-ui');
+const { PcSecUi } = require('./pcsec-ui');
 const TG = require('./tax-guide');
 const RT = require('./tax-rates');
 const EG = require('./erp-guide');
@@ -60,6 +61,7 @@ let erpWatcher = null;
 let agent = null; // 지금 돌고 있는 맡기기(한 번에 하나)
 let vault = null; // 북마크·비밀번호 보관함(ERP 사용자별, 이 PC에만 암호화)
 let vaultUi = null;
+let pcsecUi = null; // PC 보안 점검 창(코어 보호)
 let guard = null; // 로그인 상태 보호(자리 비움·다시 로그인)
 let erpPopups = null; // ERP 보조 창 떼어 낸 창들(0.9.1)
 let popupUser = null; // 떼어 낸 창을 연 ERP 사용자
@@ -225,6 +227,8 @@ function createWindow() {
   vaultUi.setupShellIpc(handleShell);
   vaultUi.setupTabIpc();
   vaultUi.setupManagerIpc();
+  pcsecUi = new PcSecUi({ getWindow: () => win, isLocked: () => !!(tabs && tabs.lockMode !== 'none') });
+  pcsecUi.setupIpc();
 
   win.on('resize', layout);
   win.on('focus', () => erpWatcher && erpWatcher.check());
@@ -1101,6 +1105,7 @@ function startGuard() {
       DW.setDetachedHidden(mode !== 'none'); // 떼어 낸 창도 잠금 중에는 숨김
       if (erpPopups) erpPopups.setHidden(mode !== 'none'); // ERP 보조 창도(0.9.1)
       if (vaultUi && mode !== 'none') vaultUi.onTabs(); // 알림 줄 정리
+      if (pcsecUi) pcsecUi.setHidden(mode !== 'none'); // PC 보안 점검 창도 잠금 중에는 숨김
       layout();
     },
     clearErp: async () => (erpOn() ? clearErpLogin() : closeLocal()),
@@ -1345,6 +1350,9 @@ function setupIpc() {
     setTimeout(() => erpWatcher && erpWatcher.check(), 500);
     return r && r.ok ? { ok: true } : { ok: false, message: 'ERP에서 투자·운용 화면을 열지 못했어요. 쉬운 화면이거나 이 메뉴 권한이 꺼져 있는지 ERP에서 확인해 주세요.' };
   });
+
+  // PC 보안 점검 창(코어 보호). 이 PC를 읽기만 하고, 결과는 밖으로 보내지 않는다.
+  on('pcsec:open', () => { if (pcsecUi) pcsecUi.open(); });
 
   // 홈택스·위택스 첫 화면만 새 탭으로 연다(다른 주소는 받지 않음).
   on('guide:open', (site) => {
