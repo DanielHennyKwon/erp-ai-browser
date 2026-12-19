@@ -1886,6 +1886,24 @@ async function saveXlsx(tables, title, kind, skipped) {
   };
 }
 
+// ---------- 프로그램 정보(소유자 표시) ----------
+const OWNER = {
+  ko: '주식회사 원문당',
+  en: 'Wonmundang Co., Ltd.',
+  addrKo: '서울특별시 강서구',
+  addrEn: 'Gangseo-gu, Seoul, Republic of Korea',
+};
+function showAbout() {
+  const opts = {
+    type: 'info',
+    title: '이 프로그램 정보',
+    message: `${app.getName()} ${app.getVersion()}`,
+    detail: `만든 곳: ${OWNER.ko} (${OWNER.en})\n${OWNER.addrKo}\n${OWNER.addrEn}\n\n© 2026 ${OWNER.en}. All rights reserved.`,
+    buttons: ['닫기'],
+  };
+  return win ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts);
+}
+
 // ---------- 단축키 ----------
 function setupMenu() {
   // 화면이 잠겨 있으면 단축키도 듣지 않는다(잠금 풀기는 셸 화면에서).
@@ -1918,6 +1936,10 @@ function setupMenu() {
         { type: 'separator' },
         { label: '개발자 도구(탭)', accelerator: 'F12', click: ok(() => tabs.active()?.view.webContents.toggleDevTools()) },
       ],
+    },
+    {
+      label: '도움말',
+      submenu: [{ label: '이 프로그램 정보', click: () => showAbout() }],
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
