@@ -31,9 +31,30 @@ test('연결: 공개 키만 받고 서비스(비밀) 키는 거절', () => {
   assert.equal(CONN.validate({ ...GOOD, publishableKey: 'hello' }).ok, false);
 });
 
-test('연결: 새로 설치한 PC는 빈 채로(운영사 ERP로 가지 않음), 1.x를 쓰던 PC만 옛 연결로 이어 줌', () => {
+test('연결(2026-12-19): 처음 켠 PC는 원문당 ERP(erp.wonmundang.com)로 시작, 옛 주소로 저장된 PC도 새 주소로 이어짐', () => {
+  assert.equal(CONN.NEW_PC_DEFAULT, true);
+  const b0 = CONN.load(tmp());
+  assert.equal(CONN.active(b0).id, 'legacy');
+  assert.equal(CONN.active(b0).erpUrl, 'https://erp.wonmundang.com/');
+  // 0.9.x·2.0 초기에 옛 주소로 저장된 연결 파일
+  const saved = tmp();
+  fs.writeFileSync(path.join(saved, CONN.FILE), JSON.stringify({ v: 1, active: 'legacy', list: [{ ...CONN.LEGACY, erpUrl: 'https://smb-tax-erp.vercel.app/', name: '옛 운영사 ERP (옮기기 전)' }] }));
+  const sb = CONN.load(saved);
+  assert.equal(CONN.active(sb).erpUrl, 'https://erp.wonmundang.com/', '옛 연결은 새 주소로');
+  const cfg = CONN.applyToConfig({}, CONN.active(sb));
+  assert.deepEqual(cfg.erpAltHosts, ['smb-tax-erp.vercel.app'], '옛 주소도 ERP 주소로 인정');
+  assert.equal(cfg.erpSupabaseUrl, CONN.LEGACY.supabaseUrl, 'DB 주소는 그대로라 보관함·작업이 그대로');
+  assert.deepEqual(cfg.erpSessionKeys, ['smb-tax-erp-auth'], '로그인 저장 이름도 그대로');
+  // 사용자가 직접 옛 주소로 넣은 연결(내부 시범 안내 방식)은 그 주소 그대로, 새 주소를 함께 인정
+  const manual = CONN.validate({ name: '운영 ERP', erpUrl: 'https://smb-tax-erp.vercel.app/', supabaseUrl: CONN.LEGACY.supabaseUrl, publishableKey: CONN.LEGACY.publishableKey });
+  assert.equal(manual.ok, true);
+  assert.deepEqual(CONN.applyToConfig({}, manual.value).erpAltHosts, ['erp.wonmundang.com']);
+  assert.deepEqual(CONN.applyToConfig({}, { ...manual.value, erpUrl: 'https://woori-erp.vercel.app/' }).erpAltHosts, [], '다른 회사 ERP는 다른 주소 없음');
+});
+
+test('연결: NEW_PC_DEFAULT를 끄면 새로 설치한 PC는 빈 채로, 1.x를 쓰던 PC만 옛 연결로 이어 줌', () => {
   const fresh = tmp();
-  const b1 = CONN.load(fresh);
+  const b1 = CONN.load(fresh, { newPcDefault: false });
   assert.equal(b1.list.length, 0);
   assert.equal(CONN.active(b1), null);
   const cfg = CONN.applyToConfig({ erpUrl: 'x', aiEndpoint: 'y', searchUrl: 's' }, null);
@@ -42,7 +63,7 @@ test('연결: 새로 설치한 PC는 빈 채로(운영사 ERP로 가지 않음),
 
   const old = tmp();
   fs.mkdirSync(path.join(old, 'Partitions', 'erp'), { recursive: true });
-  const b2 = CONN.load(old);
+  const b2 = CONN.load(old, { newPcDefault: false });
   const a = CONN.active(b2);
   assert.equal(a.id, 'legacy');
   assert.equal(a.legacy, true);
@@ -53,7 +74,7 @@ test('연결: 새로 설치한 PC는 빈 채로(운영사 ERP로 가지 않음),
 });
 
 test('연결: 넣고·바꾸고·지우기, 바꾸면 그 연결로', () => {
-  let b = CONN.load(tmp());
+  let b = CONN.load(tmp(), { newPcDefault: false });
   const r = CONN.upsert(b, GOOD);
   assert.equal(r.ok, true);
   b = CONN.activate(r.book, r.conn.id).book;
