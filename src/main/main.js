@@ -370,7 +370,7 @@ const fundOn = () => FUND.visible({ ...fundCtx(), moduleOn: M.enabled(mods, 'fun
 const indList = () => (fundApplicable() ? ['fund'] : []);
 let fundShown = null;
 
-// ---------- 시작 탭(고전·보안·구글) ----------
+// ---------- 시작 탭(고전·구글) ----------
 // 0.6.2의 오른쪽 창 설정(portalOpen)이 있으면 그대로 따른다.
 function startTabsOn() {
   const ui = readUi();
@@ -398,7 +398,7 @@ function openStartTabs({ activate = false, only = null, force = false } = {}) {
 async function startTabsMenu(pos) {
   if (!win) return;
   const list = ST.startTabsFrom(config);
-  // 세 웹앱(ERP·고전·보안) 로그인이 이 브라우저에 남아 있는지 한눈에(2026-12-19). 쿠키가 있는지만 보고 값은 쓰지 않는다.
+  // ERP·고전 로그인이 이 브라우저에 남아 있는지 한눈에(2026-12-19). 쿠키가 있는지만 보고 값은 쓰지 않는다.
   const ses = session.fromPartition(WEB_PARTITION);
   const st = await ST.loginStates(list, (url, name) => ses.cookies.get({ url, name }));
   if (!win) return;

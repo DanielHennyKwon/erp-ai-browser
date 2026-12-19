@@ -56,7 +56,6 @@ test('같은 ERP의 두 주소(2026-12-19): erp.wonmundang.com과 옛 smb-tax-er
   assert.equal(isErpAppUrl('https://smb-tax-erp.vercel.app/x', c), true);
   assert.equal(isErpAppUrl('http://smb-tax-erp.vercel.app/x', c), false, 'https만');
   assert.equal(isErpAppUrl('https://gojeon.wonmundang.com/', c), false, '고전은 일반 탭');
-  assert.equal(isErpAppUrl('https://security.wonmundang.com/', c), false, '보안은 일반 탭');
   assert.equal(isErpUrl('https://smb-tax-erp.vercel.app.evil.com/', c), false);
   assert.equal(toErpHost('https://smb-tax-erp.vercel.app/?view=ledger#a', c), 'https://erp.wonmundang.com/?view=ledger#a', '옛 주소는 지금 주소로(로그인이 주소마다 따로라)');
   assert.equal(toErpHost('https://erp.wonmundang.com/x', c), 'https://erp.wonmundang.com/x');

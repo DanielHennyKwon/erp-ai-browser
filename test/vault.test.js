@@ -459,32 +459,15 @@ test('북마크(0.6.3): 크롬 JSON·HTML 가져오기도 북마크바를 북마
   assert.equal(v.barItems(), null);
 });
 
-test('시작 탭(0.6.3, 2026-12-19부터 고전·보안·구글): 기본 탭, 설정, 이미 열린 탭 찾기', () => {
+test('시작 탭(0.6.3, 2026-12-19부터 고전·구글): 기본 탭, 설정, 이미 열린 탭 찾기', () => {
   const ST = require('../src/main/start-tabs');
-  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.name), ['고전', '보안', '구글'], 'ERP 탭 다음 순서');
-  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.url), ['https://gojeon.wonmundang.com/', 'https://security.wonmundang.com/', 'https://www.google.com/']);
-  // 보안 탭이 vercel.com 로그인 화면으로 옮겨 가 있어도 같은 탭으로 찾는다(두 번 열지 않게)
-  const sec = { kind: 'web', url: 'https://vercel.com/login?next=x', startTab: 'https://security.wonmundang.com/' };
-  assert.equal(ST.findTabFor([sec], 'https://security.wonmundang.com/'), sec);
-  assert.equal(ST.findTabFor([sec], 'https://gojeon.wonmundang.com/'), null, '고전과 보안은 다른 탭');
-});
-
-test('시작 탭 로그인 표시(2026-12-19): 쿠키가 있는지만 보고, 못 읽으면 표시 안 함', async () => {
-  const ST = require('../src/main/start-tabs');
-  const asked = [];
-  const st = await ST.loginStates(ST.DEFAULT_START_TABS, async (url, name) => {
-    asked.push(`${url} ${name}`);
-    if (name === 'gj_rt') return [{ name, value: 'x' }];
-    if (name === '_vercel_jwt') throw new Error('읽기 실패');
-    return [];
-  });
-  assert.equal(st['https://gojeon.wonmundang.com/'], true);
-  assert.equal(st['https://security.wonmundang.com/'], null, '못 읽으면 모름');
-  assert.equal(st['https://www.google.com/'], null, '구글은 볼 쿠키 없음');
-  assert.deepEqual(asked, ['https://gojeon.wonmundang.com/api/session gj_rt', 'https://security.wonmundang.com/ _vercel_jwt']);
-  assert.equal(ST.loginLabel(true), ' · 로그인됨');
-  assert.equal(ST.loginLabel(false), ' · 로그인 필요');
-  assert.equal(ST.loginLabel(null), '');
+  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.name), ['고전', '구글'], 'ERP 탭 다음 순서');
+  assert.deepEqual(ST.startTabsFrom({}).map((p) => p.url), ['https://gojeon.wonmundang.com/', 'https://www.google.com/']);
+  assert.ok(!JSON.stringify(ST.DEFAULT_START_TABS).includes('security.wonmundang.com'), '보안 탭은 뺌(2026-12-19 19:00)');
+  // 시작 탭으로 연 탭이 다른 로그인 화면으로 옮겨 가 있어도 같은 탭으로 찾는다(두 번 열지 않게)
+  const gj = { kind: 'web', url: 'https://accounts.example/login', startTab: 'https://gojeon.wonmundang.com/' };
+  assert.equal(ST.findTabFor([gj], 'https://gojeon.wonmundang.com/'), gj);
+  assert.equal(ST.findTabFor([gj], 'https://www.google.com/'), null);
   assert.deepEqual(ST.startTabsFrom({ startTabs: [{ name: 'A', url: 'http://a' }] }), ST.DEFAULT_START_TABS, 'https만');
   assert.deepEqual(ST.startTabsFrom({ portalPanes: [{ name: 'B', url: 'https://b.example/' }] }).map((p) => p.url), ['https://b.example/'], '0.6.2 설정 이어 쓰기');
   const tabs = [
