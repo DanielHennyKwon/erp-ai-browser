@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#0f3d3e"/>
+  <!-- 장부 줄 세 개로 만든 E -->
+  <rect x="58" y="60" width="30" height="136" rx="10" fill="#ffffff"/>
+  <rect x="58" y="60" width="112" height="28" rx="10" fill="#ffffff"/>
+  <rect x="58" y="114" width="92" height="28" rx="10" fill="#5eead4"/>
+  <rect x="58" y="168" width="112" height="28" rx="10" fill="#ffffff"/>
+  <path d="M188 104 L197 130 L223 139 L197 148 L188 174 L179 148 L153 139 L179 130 Z" fill="#fbbf24"/>
+</svg>

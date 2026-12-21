@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#g)"/>
+  <!-- 브라우저 창 + 표 -->
+  <rect x="38" y="62" width="180" height="140" rx="18" fill="#ffffff"/>
+  <rect x="38" y="62" width="180" height="32" rx="18" fill="#e0e7ff"/>
+  <rect x="38" y="80" width="180" height="14" fill="#e0e7ff"/>
+  <circle cx="58" cy="78" r="6" fill="#2563eb"/><circle cx="78" cy="78" r="6" fill="#93a4f5"/>
+  <g fill="#2563eb" opacity=".8">
+    <rect x="56" y="110" width="56" height="20" rx="5"/><rect x="122" y="110" width="78" height="20" rx="5" opacity=".45"/>
+    <rect x="56" y="140" width="56" height="20" rx="5" opacity=".45"/><rect x="122" y="140" width="78" height="20" rx="5"/>
+    <rect x="56" y="170" width="56" height="16" rx="5" opacity=".45"/><rect x="122" y="170" width="50" height="16" rx="5" opacity=".45"/>
+  </g>
+  <path d="M196 150 L205 176 L231 185 L205 194 L196 220 L187 194 L161 185 L187 176 Z" fill="#fde68a" stroke="#5b21b6" stroke-width="5" stroke-linejoin="round"/>
+</svg>

@@ -143,7 +143,7 @@ class VaultUi {
 
   _fillFrame(frame, id, opts = {}) {
     if (!frameAlive(frame)) return false;
-    const v = this.vault.fillValue(String(id || ''), frame.url);
+    const v = this.vault.fillValue(String(id || ''), frame.url, opts.onlyEmpty ? 'auto' : 'fill');
     if (!v) return false;
     frame.send('vault:fill', v, { onlyEmpty: !!opts.onlyEmpty, submit: !!opts.submit });
     const t = this.tabs.active();
@@ -636,9 +636,11 @@ class VaultUi {
     });
 
     handle('v:pw:list', () => v.loginList());
+    handle('v:usage:list', () => v.usageList()); // 보관함 사용 기록(2.0.1)
+    handle('v:usage:clear', () => v.usageClear());
     handle('v:pw:reveal', (id) => v.reveal(String(id)));
     handle('v:pw:copy', async (id) => {
-      const pw = await v.reveal(String(id));
+      const pw = await v.reveal(String(id), 'copy');
       clipboard.writeText(pw);
       // 30초 뒤 클립보드에 그 비밀번호가 그대로 있으면 지운다
       setTimeout(() => {

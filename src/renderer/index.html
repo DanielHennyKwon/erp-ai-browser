@@ -19,6 +19,8 @@
       <form id="address-form">
         <span id="zone" class="zone"></span>
         <input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="주소나 검색어를 입력하세요" />
+        <button id="addr-ai" type="button" class="addr-ai" hidden title="이 글을 AI 옆 창에서 물어봐요. Enter는 지금처럼 검색">✦ AI에게 묻기 <kbd>Tab</kbd></button>
+        <button id="zoom-badge" type="button" class="zoom-badge" hidden title="누르면 원래 크기(100%)로. Ctrl + / Ctrl - / Ctrl 0"></button>
       </form>
       <button id="star" class="icon star" title="이 페이지 북마크 (ERP 로그인 뒤)" disabled>☆</button>
       <button id="vault-quick" class="ghost" title="보관함: 이 사이트 아이디·비밀번호 채우기, 없으면 직접 추가 (ERP 로그인 뒤)">🔑 보관함</button>
@@ -42,6 +44,19 @@
   </header>
 
   <div id="infobar" hidden></div>
+
+  <!-- 페이지에서 찾기(2.0.1, Ctrl+F). main.js FIND_HEIGHT와 높이를 맞출 것 -->
+  <form id="findbar" hidden>
+    <span class="fb-icon">🔍</span>
+    <input id="find-input" type="text" spellcheck="false" autocomplete="off" placeholder="페이지에서 찾기" />
+    <span id="find-count" class="fb-count"></span>
+    <button id="find-prev" type="button" class="icon" title="이전 (Shift+Enter)">↑</button>
+    <button id="find-next" type="button" class="icon" title="다음 (Enter)">↓</button>
+    <button id="find-close" type="button" class="icon" title="닫기 (Esc)">×</button>
+  </form>
+
+  <!-- 연결 실패 안내(2.0.1): 실패한 탭의 화면을 빼고 그 자리에 그린다 -->
+  <div id="neterror-box"></div>
 
   <!-- 2분할 가운데 줄(0.7.0): 끌어서 너비 바꾸기, 두 번 누르면 반반 -->
   <div id="split-handle" hidden title="끌어서 왼쪽·오른쪽 너비를 바꿔요. 두 번 누르면 반반"></div>

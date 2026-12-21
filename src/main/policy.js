@@ -66,6 +66,16 @@ function normalizeInput(input, searchUrl) {
   return searchUrl + encodeURIComponent(text);
 }
 
+// 주소창 글이 주소가 아니라 검색어인지(2.0.1: 이때만 주소창에 'AI에게 묻기'를 보인다).
+// renderer/shell.js의 isSearchText와 같은 규칙이니 함께 고칠 것.
+function isSearchInput(input) {
+  const text = String(input || '').trim();
+  if (!text || text === 'about:blank') return false;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text) && !/\s/.test(text)) return false; // https:, mailto: 등 주소 꼴
+  const looksLikeHost = !/\s/.test(text) && (/^[^/]+\.[a-z]{2,}(?::\d+)?(\/.*)?$/i.test(text) || /^localhost(:\d+)?(\/.*)?$/i.test(text));
+  return !looksLikeHost;
+}
+
 // 다운로드 파일 이름이 겹치면 " (1)", " (2)"를 붙인다.
 function uniqueName(name, exists) {
   if (!exists(name)) return name;
@@ -79,4 +89,4 @@ function uniqueName(name, exists) {
   return `${base} (${Date.now()})${ext}`;
 }
 
-module.exports = { isErpUrl, isErpAppUrl, toErpHost, isWebUrl, normalizeInput, uniqueName };
+module.exports = { isErpUrl, isErpAppUrl, toErpHost, isWebUrl, normalizeInput, isSearchInput, uniqueName };

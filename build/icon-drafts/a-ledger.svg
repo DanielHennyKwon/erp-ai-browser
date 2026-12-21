@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient></defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#g)"/>
+  <!-- 펼친 장부 -->
+  <path d="M40 78 Q84 62 124 80 L124 196 Q84 178 40 194 Z" fill="#ffffff"/>
+  <path d="M132 80 Q172 62 216 78 L216 194 Q172 178 132 196 Z" fill="#e8edff"/>
+  <g stroke="#1d4ed8" stroke-width="7" stroke-linecap="round" opacity=".55">
+    <line x1="58" y1="108" x2="106" y2="114"/><line x1="58" y1="134" x2="106" y2="140"/><line x1="58" y1="160" x2="94" y2="165"/>
+    <line x1="150" y1="114" x2="198" y2="108"/><line x1="150" y1="140" x2="198" y2="134"/>
+  </g>
+  <!-- AI 반짝임 -->
+  <path d="M190 30 L199 58 L227 67 L199 76 L190 104 L181 76 L153 67 L181 58 Z" fill="#c4b5fd" stroke="#1e3a8a" stroke-width="5" stroke-linejoin="round"/>
+</svg>
