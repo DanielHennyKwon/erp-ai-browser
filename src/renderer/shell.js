@@ -14,7 +14,7 @@ function renderTabs() {
   box.textContent = '';
   for (const t of state.tabs) {
     const el = document.createElement('div');
-    el.className = `tab ${t.kind}` + (t.id === state.activeId ? ' active' : '') + (state.split && t.id === state.rightId ? ' right' : '') + (t.loading ? ' loading' : '') + (t.agent ? ' agent' : '');
+    el.className = `tab ${t.kind}` + (t.id === state.activeId ? ' active' : '') + (state.split && t.id === state.rightId ? ' right' : '') + (t.loading ? ' loading' : '') + (t.agent ? ' agent' : '') + (t.error ? ' failed' : '');
     el.title = t.url || '';
     if (t.kind === 'erp') {
       const pin = document.createElement('span');
@@ -22,10 +22,31 @@ function renderTabs() {
       pin.textContent = '📌';
       el.appendChild(pin);
     }
+    // 탭 아이콘(2.0.1): main이 넘긴 data: 그림만 쓴다(셸은 인터넷에서 그림을 받지 않음)
+    if (t.kind !== 'erp' || t.favicon) {
+      if (t.favicon && /^data:image\//.test(t.favicon)) {
+        const img = document.createElement('img');
+        img.className = 'fav';
+        img.alt = '';
+        img.src = t.favicon;
+        el.appendChild(img);
+      } else if (!t.loading) {
+        const dot = document.createElement('span');
+        dot.className = 'fav blank';
+        el.appendChild(dot);
+      }
+    }
     const title = document.createElement('span');
     title.className = 'title';
     title.textContent = t.kind === 'erp' ? `ERP · ${t.title || ''}` : t.title || '새 탭';
     el.appendChild(title);
+    if (t.audible) {
+      const snd = document.createElement('span');
+      snd.className = 'audio';
+      snd.textContent = '🔊';
+      snd.title = '이 탭에서 소리가 나고 있어요';
+      el.appendChild(snd);
+    }
     if (t.agent) {
       const dot = document.createElement('span');
       dot.className = 'agent-dot';
@@ -80,9 +101,14 @@ function renderToolbar() {
   zone.className = 'zone ' + (t ? t.kind : 'web');
   zone.textContent = t && t.kind === 'erp' ? 'ERP 전용' : '일반';
   if (!addressEditing) $('address').value = t && t.url !== 'about:blank' ? t.url || '' : '';
-  const err = t && t.error ? `${t.id}:${t.error}` : null;
-  if (err && err !== lastError) toast(`페이지를 열지 못했습니다: ${t.error}`);
+  // 연결 실패는 탭 자리에 안내 화면으로 보여 준다(2.0.1). 2분할 오른쪽처럼 안 보이는 탭만 알림으로
+  const err = t && t.error ? `${t.id}:${t.error.code}` : null;
   lastError = err;
+  // 확대·축소 표시(100%가 아닐 때만)
+  const zb = $('zoom-badge');
+  zb.hidden = !t || !t.zoom || t.zoom === 100;
+  if (!zb.hidden) zb.textContent = `${t.zoom}%`;
+  updateAddrAi();
 }
 
 api.onTabs((s) => {
@@ -105,8 +131,139 @@ function focusAddress() {
   a.focus();
   a.select();
 }
-$('address').addEventListener('focus', () => { addressEditing = true; });
-$('address').addEventListener('blur', () => { addressEditing = false; renderToolbar(); });
+$('address').addEventListener('focus', () => { addressEditing = true; updateAddrAi(); });
+$('address').addEventListener('blur', () => { addressEditing = false; renderToolbar(); setTimeout(updateAddrAi, 150); });
+
+// ---------- 주소창에서 바로 AI에 묻기(2.0.1) ----------
+// 주소가 아닌 글을 쓰면 [AI에게 묻기]가 보이고, Tab이나 그 단추로 AI 옆 창에 묻는다. Enter는 지금처럼 검색.
+// main/policy.js isSearchInput과 같은 규칙이니 함께 고칠 것.
+function isSearchText(input) {
+  const text = String(input || '').trim();
+  if (!text || text === 'about:blank') return false;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text) && !/\s/.test(text)) return false;
+  const looksLikeHost = !/\s/.test(text) && (/^[^/]+\.[a-z]{2,}(?::\d+)?(\/.*)?$/i.test(text) || /^localhost(:\d+)?(\/.*)?$/i.test(text));
+  return !looksLikeHost;
+}
+function updateAddrAi() {
+  const a = $('address');
+  const show = aiConnected && (document.activeElement === a || document.activeElement === $('addr-ai')) && addressEditing && isSearchText(a.value);
+  $('addr-ai').hidden = !show;
+}
+function askFromAddress() {
+  const q = $('address').value.trim();
+  if (!isSearchText(q) || !aiConnected) return false;
+  addressEditing = false;
+  $('address').blur();
+  renderToolbar();
+  if (document.body.classList.contains('no-sidebar')) api.toggleSidebar();
+  showPane('ask');
+  $('question').value = q;
+  $('ask-form').requestSubmit(); // 옆 창의 질문과 같은 길(가명 처리·AI 동의·맡기기 판단 그대로)
+  return true;
+}
+$('address').addEventListener('input', updateAddrAi);
+$('address').addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && !e.shiftKey && !e.isComposing && !$('addr-ai').hidden) {
+    e.preventDefault();
+    askFromAddress();
+  }
+});
+$('addr-ai').addEventListener('mousedown', (e) => e.preventDefault()); // 누를 때 주소창 포커스를 잃지 않게
+$('addr-ai').addEventListener('click', () => askFromAddress());
+$('zoom-badge').addEventListener('click', () => api.zoomReset());
+
+// ---------- 연결 실패 안내(2.0.1) ----------
+api.onNetError((list) => {
+  const box = $('neterror-box');
+  box.textContent = '';
+  for (const f of Array.isArray(list) ? list : []) {
+    const info = f.info || {};
+    const p = document.createElement('div');
+    p.className = 'neterror';
+    Object.assign(p.style, { left: `${f.bounds.x}px`, top: `${f.bounds.y}px`, width: `${f.bounds.width}px`, height: `${f.bounds.height}px` });
+    const card = document.createElement('div');
+    card.className = 'ne-card';
+    const icon = document.createElement('div');
+    icon.className = 'ne-icon';
+    icon.textContent = info.cert ? '⚠' : '⌁';
+    const h = document.createElement('h2');
+    h.textContent = info.title || '페이지를 열지 못했어요';
+    const host = document.createElement('p');
+    host.className = 'ne-host';
+    host.textContent = f.kind === 'erp' ? `ERP 화면 · ${info.host || ''}` : info.host || '';
+    const d = document.createElement('p');
+    d.className = 'ne-detail';
+    d.textContent = info.detail || '';
+    const btns = document.createElement('div');
+    btns.className = 'ne-btns';
+    const again = document.createElement('button');
+    again.className = 'primary';
+    again.textContent = '다시 시도';
+    again.addEventListener('click', () => api.retry(f.id));
+    btns.appendChild(again);
+    if (f.kind !== 'erp') {
+      const close = document.createElement('button');
+      close.textContent = '탭 닫기';
+      close.addEventListener('click', () => api.closeTab(f.id));
+      btns.appendChild(close);
+    }
+    const code = document.createElement('div');
+    code.className = 'ne-code';
+    code.textContent = `오류 번호 ${info.code}`;
+    card.append(icon, h, host, d, btns, code);
+    p.appendChild(card);
+    box.appendChild(p);
+  }
+});
+
+// ---------- 페이지에서 찾기(2.0.1, Ctrl+F) ----------
+let findTimer = null;
+api.onFindOpen((st) => {
+  $('findbar').hidden = false;
+  const inp = $('find-input');
+  if (st && st.text && !inp.value) inp.value = st.text;
+  inp.focus();
+  inp.select();
+  if (inp.value) api.findQuery(inp.value, {});
+});
+api.onFindClose(() => {
+  $('findbar').hidden = true;
+  $('find-count').textContent = '';
+  $('find-input').classList.remove('none');
+});
+api.onFindResult((r) => {
+  if (!r) return;
+  const v = $('find-input').value;
+  $('find-count').textContent = v ? `${r.matches ? r.active : 0}/${r.matches}` : '';
+  $('find-input').classList.toggle('none', !!v && r.final && r.matches === 0);
+});
+$('find-input').addEventListener('input', () => {
+  clearTimeout(findTimer);
+  findTimer = setTimeout(() => api.findQuery($('find-input').value, {}), 120);
+});
+$('find-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); api.findClose(); }
+});
+$('findbar').addEventListener('submit', (e) => {
+  e.preventDefault();
+  api.findQuery($('find-input').value, { next: true, back: e.submitter === $('find-prev') });
+});
+$('find-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.shiftKey && !e.isComposing) { e.preventDefault(); api.findQuery($('find-input').value, { next: true, back: true }); }
+});
+$('find-next').addEventListener('click', () => api.findQuery($('find-input').value, { next: true }));
+$('find-prev').addEventListener('click', () => api.findQuery($('find-input').value, { next: true, back: true }));
+$('find-close').addEventListener('click', () => api.findClose());
+
+// 오른쪽 단추 메뉴의 [AI에게 묻기]: 질문 칸에 넣기만 하고 보내지는 않는다
+api.onAiPrefill((text) => {
+  if (!text) return;
+  showPane('ask');
+  $('question').value = String(text);
+  $('question').focus();
+});
+// Ctrl+D: 별 단추와 같은 길
+api.onBmShortcut(() => { if (!$('star').disabled) $('star').click(); else toast('일반 탭의 웹 페이지에서 ERP 로그인 뒤에 북마크할 수 있어요.'); });
 $('address-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const v = $('address').value.trim();

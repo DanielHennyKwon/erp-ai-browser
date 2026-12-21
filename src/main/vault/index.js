@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const B = require('./bookmarks');
 const L = require('./logins');
+const U = require('./usage'); // 보관함 사용 기록(2.0.1)
 const { ProfileStore, profileKey, hashPin, checkPin, pinProblem } = require('./store');
 const { VaultLock } = require('./lock');
 const { findBrowserProfiles } = require('./browsers');
@@ -69,6 +70,7 @@ class VaultService {
       bookmarks: B.sanitizeTree(store.read('bookmarks', B.emptyTree)),
       logins: L.sanitizeList(store.read('logins', L.emptyList)),
       lockFile: store.read('lock', () => ({})),
+      usage: U.sanitize(store.read('usage', U.emptyLog), this.now()),
     };
     this._emit('user');
   }
@@ -94,6 +96,7 @@ class VaultService {
       bookmarks: B.sanitizeTree(store.read('bookmarks', B.emptyTree)),
       logins: L.sanitizeList(store.read('logins', L.emptyList)),
       lockFile: store.read('lock', () => ({})),
+      usage: U.sanitize(store.read('usage', U.emptyLog), this.now()),
     };
     this._emit('user');
   }
@@ -120,6 +123,30 @@ class VaultService {
     const u = this._need();
     u.store.write('logins', u.logins);
     this._emit('logins');
+  }
+
+  // 보관함 사용 기록(2.0.1): 사이트·하는 일·시각만. 못 남겨도 하던 일은 그대로 한다.
+  _log(action, origin) {
+    const u = this.user;
+    if (!u || !u.usage || !this.cipher.available()) return;
+    if (!U.add(u.usage, { action, origin }, this.now())) return;
+    try {
+      u.store.write('usage', u.usage);
+    } catch {
+      /* 기록은 못 남겨도 됨 */
+    }
+  }
+
+  async usageList() {
+    await this._requireView();
+    return { items: U.view(this.user.usage || U.emptyLog()), keepDays: U.KEEP_DAYS, max: U.MAX_ITEMS };
+  }
+
+  async usageClear() {
+    await this._requireView();
+    this.user.usage = U.emptyLog();
+    this.user.store.write('usage', this.user.usage);
+    return true;
   }
 
   // ---------- 북마크 ----------
@@ -351,6 +378,7 @@ class VaultService {
     const e = this.user.logins.entries.find((x) => x.id === String(id));
     if (!e) throw new Error('항목을 찾지 못했어요');
     if (!/^https:/.test(e.origin)) throw new Error('https 사이트만 자동 로그인할 수 있어요');
+    this._log('login', e.origin);
     return { id: e.id, origin: e.origin, host: L.hostLabel(e.origin), url: e.loginUrl || e.origin };
   }
 
@@ -361,10 +389,11 @@ class VaultService {
     return { entries: L.unlockedView(this.user.logins), never: this.user.logins.never.map(L.hostLabel) };
   }
 
-  async reveal(id) {
+  async reveal(id, why = 'reveal') {
     await this._requireView();
     const e = this.user.logins.entries.find((x) => x.id === id);
     if (!e) throw new Error('항목을 찾지 못했어요');
+    this._log(why === 'copy' ? 'copy' : 'reveal', e.origin);
     return e.password;
   }
 
@@ -372,12 +401,15 @@ class VaultService {
     await this._requireView();
     const d = this.user.logins;
     let result = true;
+    const before = op === 'edit' || op === 'remove' ? d.entries.find((x) => x.id === String(args.id)) : null;
     if (op === 'add') result = L.upsert(d, args, this.now()).action;
     else if (op === 'edit') L.edit(d, String(args.id), args, this.now());
     else if (op === 'remove') result = L.removeEntry(d, String(args.id));
     else if (op === 'unnever') d.never = d.never.filter((o) => L.hostLabel(o) !== String(args.host));
     else throw new Error('알 수 없는 요청');
     this._saveLogins();
+    if (op === 'add') this._log('save', L.originOf(args.origin, { allowHttp: true }) || '');
+    else if (op === 'edit' || op === 'remove') this._log(op, before ? before.origin : '');
     return result;
   }
 
@@ -394,11 +426,13 @@ class VaultService {
       else same++;
     }
     if (added || updated) this._saveLogins();
+    this._log('import', '');
     return { added, updated, same, skipped };
   }
 
   async exportPasswordCsv() {
     await this._requireView();
+    this._log('export', '');
     return L.toPasswordCsv(this.user.logins);
   }
 
@@ -443,6 +477,7 @@ class VaultService {
     const r = L.upsert(u.logins, { origin: p.origin, username: p.username, password: p.password, loginUrl: p.loginUrl }, this.now());
     r.entry.lastUsed = this.now();
     this._saveLogins();
+    this._log('save', p.origin);
     return r.action;
   }
 
@@ -490,7 +525,7 @@ class VaultService {
   }
 
   // 채울 값. 그 사이트에 저장된 항목이고, 이번 실행에서 본인 확인을 한 뒤일 때만.
-  fillValue(id, url) {
+  fillValue(id, url, how = 'fill') {
     if (!this.user || !this._canFill()) return null;
     const origin = L.originOf(url);
     const e = this.user.logins.entries.find((x) => x.id === id);
@@ -501,6 +536,7 @@ class VaultService {
     } catch {
       /* 무시 */
     }
+    this._log(how === 'auto' ? 'auto' : 'fill', e.origin);
     return { username: e.username, password: e.password };
   }
 }

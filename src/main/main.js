@@ -46,12 +46,14 @@ const ANCHOR = require('./anchor'); // 장부 금고 3층(2.0): 사슬 끝 지�
 const OC = require('./offline-copy'); // 끊겨도 PC에서 쓰기(2.0): ERP 화면 사본을 이 PC에 잠가 둠·장부 금고에서 다시 열기
 const ERPREM = require('./erp-remember'); // ERP '이 PC 기억하기' 기간에는 켤 때 ERP 로그인을 남김(2026-12-20)
 const ES = require('./erp-session');
+const BB = require('./browser-basics'); // 크롬 같은 기본 동작(2.0.1): 오른쪽 단추·찾기·확대·인쇄·닫은 탭·탭 아이콘·연결 실패 안내
 const os = require('node:os');
 
 const ERP_MAIN = '#root .main'; // ERP 화면에서 왼쪽 메뉴를 뺀 본문
 
 const TOP_HEIGHT = 114; // 탭 줄 36 + 도구 줄 48 + 북마크 줄 30 (renderer/shell.css --top-h와 맞출 것)
 const SIDEBAR_WIDTH = 400;
+const FIND_HEIGHT = 40; // 찾기 줄(Ctrl+F, renderer/shell.css #findbar 높이와 맞출 것)
 
 let win = null;
 let shellView = null;
@@ -198,6 +200,11 @@ function createWindow() {
     onClosed: (id) => vaultUi && vaultUi.onTabClosed(id),
   });
   tabs.onLayout = (info) => sendToShell('split', info);
+  tabs.onNetError = (list) => sendToShell('neterror', list);
+  tabs.onFavicon = (tab, urls) => { loadFavicon(tab, urls).catch(() => {}); };
+  tabs.onFound = (id, r) => { if (findOpen && id === findTabId) sendToShell('find-result', r); };
+  tabs.onContextMenu = (tab, params) => pageMenu(tab, params);
+  tabs.onActivated = () => { if (findOpen) closeFind(); };
   tabs.erpEnabled = erpOn();
   tabs.onErpBlocked = () => sendToShell('toast', 'ERP·회계 모듈이 꺼져 있어 ERP 화면은 열지 않아요. 설정 > 모듈에서 켤 수 있어요.');
   erpPopups = new ErpPopups({
@@ -344,7 +351,7 @@ function layout() {
   const { width, height } = win.getContentBounds();
   shellView.setBounds({ x: 0, y: 0, width, height });
   const side = sidebarOpen ? SIDEBAR_WIDTH : 0;
-  const top = TOP_HEIGHT + (vaultUi ? vaultUi.barHeight() : 0); // 알림 줄(비밀번호 저장·채우기)이 뜨면 그만큼 내림
+  const top = TOP_HEIGHT + (vaultUi ? vaultUi.barHeight() : 0) + (findOpen ? FIND_HEIGHT : 0); // 알림 줄(비밀번호 저장·채우기)·찾기 줄이 뜨면 그만큼 내림
   tabs.setContentBounds({ x: 0, y: top, width: Math.max(100, width - side), height: Math.max(100, height - top) });
 }
 
@@ -1039,6 +1046,154 @@ function toggleSidebar() {
   layout();
 }
 
+// ---------- 크롬 같은 기본 동작(2.0.1) ----------
+// 찾기(Ctrl+F): 셸의 찾기 줄에 쓴 글을 지금 탭에서 찾는다. 탭을 바꾸면 닫는다.
+let findOpen = false;
+let findTabId = null;
+let findText = '';
+function openFind() {
+  if (!tabs || (guard && guard.locked)) return;
+  const t = tabs.active();
+  if (!t || t.error) return;
+  findTabId = t.id;
+  if (!findOpen) { findOpen = true; layout(); }
+  focusShell(); // 웹 탭이 키보드를 쥐고 있으면 찾기 칸에 글이 안 들어간다
+  sendToShell('find-open', { text: findText });
+}
+function focusShell() {
+  if (shellView && !shellView.webContents.isDestroyed()) shellView.webContents.focus();
+}
+function closeFind() {
+  const t = tabs && tabs.tabs.get(findTabId);
+  if (t) try { t.view.webContents.stopFindInPage('clearSelection'); } catch { /* 닫힌 탭 */ }
+  if (t && tabs.activeId === t.id && findOpen) t.view.webContents.focus(); // 키보드를 페이지로 돌려준다
+  findTabId = null;
+  if (findOpen) { findOpen = false; layout(); }
+  sendToShell('find-close');
+}
+function findQuery(req) {
+  const t = tabs && tabs.tabs.get(findTabId);
+  if (!findOpen || !t) return;
+  const text = String((req && req.text) || '').slice(0, 300);
+  const wc = t.view.webContents;
+  if (!text) { findText = ''; wc.stopFindInPage('clearSelection'); sendToShell('find-result', { active: 0, matches: 0, final: true }); return; }
+  const next = text === findText && !!(req && req.next);
+  findText = text;
+  wc.findInPage(text, { forward: !(req && req.back), findNext: !next });
+}
+
+// 확대·축소(Ctrl + / - / 0). 같은 사이트 탭은 Chromium이 함께 맞춘다(이번 실행 동안).
+function zoomActive(dir) {
+  const t = tabs && tabs.active();
+  if (!t) return;
+  const wc = t.view.webContents;
+  wc.setZoomFactor(BB.zoomNext(wc.getZoomFactor(), dir));
+  setTimeout(() => tabs && tabs._emit(), 50);
+}
+
+// 인쇄(Ctrl+P): Windows 인쇄 창을 연다. 잠금 중에는 안 됨.
+function printActive() {
+  if (guard && guard.locked) return;
+  const t = tabs && tabs.active();
+  if (!t || t.error) return;
+  t.view.webContents.print({ silent: false, printBackground: true }, (ok, why) => {
+    if (!ok && why && why !== 'cancelled' && why !== 'Print job canceled') sendToShell('toast', '인쇄하지 못했어요. 프린터 연결을 확인해 주세요.');
+  });
+}
+
+// 탭 아이콘: 탭의 세션으로 받아 작은 data: 그림으로(셸은 인터넷에서 그림을 받지 않는다)
+const faviconCache = new Map();
+async function loadFavicon(tab, urls) {
+  const url = BB.pickFavicon(urls);
+  if (!url || !tabs || !tabs.tabs.has(tab.id)) return;
+  let data = faviconCache.get(url);
+  if (data === undefined) {
+    data = null;
+    if (/^data:image\//i.test(url)) {
+      const m = /^data:(image\/[a-z0-9.+-]+)(;base64)?,(.*)$/i.exec(url);
+      if (m) data = BB.faviconDataUrl(m[1], m[2] ? Buffer.from(m[3], 'base64') : Buffer.from(decodeURIComponent(m[3])));
+    } else {
+      const ses = session.fromPartition(tab.kind === 'erp' ? ERP_PARTITION : WEB_PARTITION);
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 8000);
+      try {
+        const r = await ses.fetch(url, { signal: ctl.signal, credentials: 'omit' });
+        const len = Number(r.headers.get('content-length') || 0);
+        if (r.ok && !(len > BB.FAVICON_MAX)) {
+          const chunks = [];
+          let size = 0;
+          const reader = r.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.length;
+            if (size > BB.FAVICON_MAX) { reader.cancel().catch(() => {}); chunks.length = 0; break; }
+            chunks.push(value);
+          }
+          if (chunks.length) data = BB.faviconDataUrl(r.headers.get('content-type'), Buffer.concat(chunks.map((c) => Buffer.from(c))));
+        }
+      } catch { /* 못 받으면 아이콘 없이 */ } finally { clearTimeout(timer); }
+    }
+    if (faviconCache.size > 300) faviconCache.clear();
+    faviconCache.set(url, data);
+  }
+  if (!tabs || !tabs.tabs.has(tab.id)) return;
+  tab.favicon = data;
+  try { tab.faviconHost = new URL(tab.view.webContents.getURL()).host; } catch { tab.faviconHost = null; }
+  tabs._emit();
+}
+
+// 웹 페이지 오른쪽 단추 메뉴(크롬의 기본 메뉴와 같은 자리). 잠금 중에는 띄우지 않는다.
+function pageMenu(tab, params) {
+  if (!win || !tabs || !tabs.tabs.has(tab.id) || (guard && guard.locked) || tabs.lockMode !== 'none') return;
+  const wc = tab.view.webContents;
+  const plan = BB.contextMenuPlan(params, {
+    kind: tab.kind,
+    canGoBack: wc.navigationHistory.canGoBack(),
+    canGoForward: wc.navigationHistory.canGoForward(),
+    aiOn: !!aiNow().ok,
+    locked: !!(guard && guard.locked),
+  });
+  if (!plan.length) return;
+  const link = String(params.linkURL || '');
+  const src = String(params.srcURL || '');
+  const openNew = (u) => {
+    if (!isWebUrl(u)) return;
+    if (isErpAppUrl(u, config)) tabs.open(u, { fromKind: 'erp' });
+    else tabs.createWebTab(u, { activate: false, openerId: tab.id });
+  };
+  const act = {
+    'link-new-tab': () => openNew(link),
+    'link-copy': () => clipboard.writeText(link),
+    'image-new-tab': () => openNew(src),
+    'image-save': () => wc.downloadURL(src),
+    'image-copy': () => wc.copyImageAt(params.x, params.y),
+    undo: () => wc.undo(),
+    cut: () => wc.cut(),
+    copy: () => wc.copy(),
+    paste: () => wc.paste(),
+    'select-all': () => wc.selectAll(),
+    'ask-ai': () => {
+      const text = BB.askAiText(params.selectionText);
+      if (!text) return;
+      if (!sidebarOpen) toggleSidebar();
+      focusShell();
+      sendToShell('ai-prefill', text); // 질문 칸에 넣기만 한다. 보내기는 사용자가 누름(가명 처리·동의는 지금 길 그대로)
+    },
+    back: () => wc.navigationHistory.goBack(),
+    forward: () => wc.navigationHistory.goForward(),
+    reload: () => wc.reload(),
+    find: () => { tabs.activate(tab.id); openFind(); },
+    print: () => { tabs.activate(tab.id); printActive(); },
+  };
+  const template = plan.map((it) => (it.type === 'separator' ? { type: 'separator' } : {
+    label: it.label,
+    enabled: it.enabled,
+    click: () => { if (guard && guard.locked) return; if (tabs.tabs.has(tab.id) && act[it.id]) act[it.id](); },
+  }));
+  Menu.buildFromTemplate(template).popup({ window: win });
+}
+
 function sendToShell(channel, payload) {
   if (shellView && !shellView.webContents.isDestroyed()) shellView.webContents.send(channel, payload);
 }
@@ -1139,6 +1294,7 @@ function startGuard() {
       if (erpPopups) erpPopups.setHidden(mode !== 'none'); // ERP 보조 창도(0.9.1)
       if (vaultUi && mode !== 'none') vaultUi.onTabs(); // 알림 줄 정리
       if (pcsecUi) pcsecUi.setHidden(mode !== 'none'); // PC 보안 점검 창도 잠금 중에는 숨김
+      if (mode !== 'none' && findOpen) closeFind(); // 찾기 줄도 닫는다(2.0.1)
       layout();
     },
     clearErp: async () => (erpOn() ? clearErpLogin() : closeLocal()),
@@ -1193,6 +1349,13 @@ function setupIpc() {
   on('nav:forward', () => tabs.active()?.view.webContents.navigationHistory.goForward());
   on('nav:reload', () => tabs.active()?.view.webContents.reload());
   on('nav:stop', () => tabs.active()?.view.webContents.stop());
+  // 2.0.1: 연결 실패 안내 [다시 시도], 찾기 줄, 확대 표시 누르면 100%, 닫은 탭 다시 열기
+  on('nav:retry', (id) => tabs.retry(Number(id)));
+  on('find:open', () => openFind());
+  on('find:query', (req) => findQuery(req && typeof req === 'object' ? req : {}));
+  on('find:close', () => closeFind());
+  on('zoom:reset', () => zoomActive(0));
+  on('tab:reopen', () => tabs.reopenClosed());
   on('sidebar:toggle', toggleSidebar);
   on('erp:logout', async () => {
     // ERP 파티션의 쿠키·저장소만 지운다. 일반 탭은 그대로.
@@ -1950,8 +2113,16 @@ function setupMenu() {
       submenu: [
         { label: '새 탭', accelerator: 'CmdOrCtrl+T', click: ok(() => tabs.createWebTab('about:blank')) },
         { label: '탭 닫기', accelerator: 'CmdOrCtrl+W', click: ok(() => tabs.active() && tabs.close(tabs.activeId)) },
-        { label: '주소창으로', accelerator: 'CmdOrCtrl+L', click: ok(() => sendToShell('focus-address')) },
-        { label: 'ERP 탭으로', accelerator: 'CmdOrCtrl+1', click: ok(() => tabs.erp() && tabs.activate(tabs.erpId)) },
+        { label: '주소창으로', accelerator: 'CmdOrCtrl+L', click: ok(() => { focusShell(); sendToShell('focus-address'); }) },
+        { label: 'ERP 탭으로', accelerator: 'CmdOrCtrl+1', click: ok(() => { const id = tabs.erp() ? tabs.erpId : BB.tabIdForNumber(1, tabs.order); if (id) tabs.activate(id); }) },
+        // 2.0.1: 크롬과 같은 단축키
+        { label: '닫은 탭 다시 열기', accelerator: 'CmdOrCtrl+Shift+T', click: ok(() => { if (!tabs.reopenClosed()) sendToShell('toast', '다시 열 닫은 탭이 없어요.'); }) },
+        { label: '다음 탭', accelerator: 'CmdOrCtrl+Tab', click: ok(() => { const id = BB.nextTabId(tabs.order, tabs.activeId, 1); if (id) tabs.activate(id); }) },
+        { label: '이전 탭', accelerator: 'CmdOrCtrl+Shift+Tab', click: ok(() => { const id = BB.nextTabId(tabs.order, tabs.activeId, -1); if (id) tabs.activate(id); }) },
+        ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({ label: `${n}번째 탭`, accelerator: `CmdOrCtrl+${n}`, click: ok(() => { const id = BB.tabIdForNumber(n, tabs.order); if (id) tabs.activate(id); }) })),
+        { label: '마지막 탭', accelerator: 'CmdOrCtrl+9', click: ok(() => { const id = BB.tabIdForNumber(9, tabs.order); if (id) tabs.activate(id); }) },
+        { label: '이 페이지 북마크', accelerator: 'CmdOrCtrl+D', click: ok(() => sendToShell('bm-shortcut')) },
+        { label: '인쇄…', accelerator: 'CmdOrCtrl+P', click: ok(() => printActive()) },
         { type: 'separator' },
         { role: 'quit', label: '끝내기' },
       ],
@@ -1960,6 +2131,28 @@ function setupMenu() {
       label: '보기',
       submenu: [
         { label: '새로고침', accelerator: 'F5', click: ok(() => tabs.active()?.view.webContents.reload()) },
+        { label: '새로고침 (Ctrl+R)', accelerator: 'CmdOrCtrl+R', click: ok(() => tabs.active()?.view.webContents.reload()) },
+        { label: '캐시 없이 새로고침', accelerator: 'CmdOrCtrl+Shift+R', click: ok(() => tabs.active()?.view.webContents.reloadIgnoringCache()) },
+        { label: '페이지에서 찾기', accelerator: 'CmdOrCtrl+F', click: ok(() => openFind()) },
+        { label: '다음 찾기', accelerator: 'F3', click: ok(() => (findOpen ? findQuery({ text: findText, next: true }) : openFind())) },
+        { label: '이전 찾기', accelerator: 'Shift+F3', click: ok(() => findOpen && findQuery({ text: findText, next: true, back: true })) },
+        { label: '확대', accelerator: 'CmdOrCtrl+=', click: ok(() => zoomActive(1)) },
+        { label: '축소', accelerator: 'CmdOrCtrl+-', click: ok(() => zoomActive(-1)) },
+        { label: '원래 크기 (100%)', accelerator: 'CmdOrCtrl+0', click: ok(() => zoomActive(0)) },
+        {
+          label: '같은 동작의 다른 단축키',
+          submenu: [
+            { label: '확대 (Ctrl+Shift+=)', accelerator: 'CmdOrCtrl+Plus', click: ok(() => zoomActive(1)) },
+            { label: '확대 (숫자판 +)', accelerator: 'CmdOrCtrl+numadd', click: ok(() => zoomActive(1)) },
+            { label: '축소 (숫자판 -)', accelerator: 'CmdOrCtrl+numsub', click: ok(() => zoomActive(-1)) },
+            { label: '원래 크기 (숫자판 0)', accelerator: 'CmdOrCtrl+num0', click: ok(() => zoomActive(0)) },
+            { label: '다음 찾기 (Ctrl+G)', accelerator: 'CmdOrCtrl+G', click: ok(() => (findOpen ? findQuery({ text: findText, next: true }) : openFind())) },
+            { label: '이전 찾기 (Ctrl+Shift+G)', accelerator: 'CmdOrCtrl+Shift+G', click: ok(() => findOpen && findQuery({ text: findText, next: true, back: true })) },
+            { label: '캐시 없이 새로고침 (Ctrl+F5)', accelerator: 'CmdOrCtrl+F5', click: ok(() => tabs.active()?.view.webContents.reloadIgnoringCache()) },
+            { label: '다음 탭 (Ctrl+PageDown)', accelerator: 'CmdOrCtrl+PageDown', click: ok(() => { const id = BB.nextTabId(tabs.order, tabs.activeId, 1); if (id) tabs.activate(id); }) },
+            { label: '이전 탭 (Ctrl+PageUp)', accelerator: 'CmdOrCtrl+PageUp', click: ok(() => { const id = BB.nextTabId(tabs.order, tabs.activeId, -1); if (id) tabs.activate(id); }) },
+          ],
+        },
         { label: '뒤로', accelerator: 'Alt+Left', click: ok(() => tabs.active()?.view.webContents.navigationHistory.goBack()) },
         { label: '앞으로', accelerator: 'Alt+Right', click: ok(() => tabs.active()?.view.webContents.navigationHistory.goForward()) },
         { label: 'AI 옆 창', accelerator: 'CmdOrCtrl+Shift+A', click: toggleSidebar },

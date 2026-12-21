@@ -4,6 +4,7 @@
 
 const { WebContentsView } = require('electron');
 const { isErpUrl, isErpAppUrl, isWebUrl, toErpHost } = require('./policy');
+const BB = require('./browser-basics');
 
 const ERP_PARTITION = 'persist:erp';
 const WEB_PARTITION = 'persist:web';
@@ -33,6 +34,13 @@ class TabManager {
     // 1.0: ERP·회계 모듈을 끄면 false. ERP 탭을 만들지 않고 ERP 주소는 막는다
     this.erpEnabled = true;
     this.onErpBlocked = null;
+    // 2.0.1: 닫은 탭 다시 열기(Ctrl+Shift+T), 탭 아이콘, 연결 실패 안내, 찾기
+    this.closed = new BB.ClosedTabs(10);
+    this.onFavicon = null; // (tab, urls) => main이 받아 tab.favicon을 채움
+    this.onNetError = null; // (list) => 셸이 그 자리에 안내 화면을 그림
+    this.onFound = null; // (tabId, result) => 찾기 결과(몇 번째/모두 몇 개)
+    this.onContextMenu = null; // (tab, params) => 웹 페이지 오른쪽 단추 메뉴
+    this.onActivated = null; // (id) => 보는 탭이 바뀜(찾기 줄 닫기)
   }
 
   static get SPLIT_GAP() {
@@ -94,9 +102,10 @@ class TabManager {
     return tab;
   }
 
-  close(id) {
+  close(id, { remember = true } = {}) {
     const tab = this.tabs.get(id);
     if (!tab || tab.kind === 'erp') return; // ERP 탭은 닫을 수 없다.
+    if (remember && this.lockMode === 'none') this.closed.push({ url: tab.error ? tab.url : tab.view.webContents.getURL() || tab.url, title: tab.title });
     const idx = this.order.indexOf(id);
     this.order.splice(idx, 1);
     this.tabs.delete(id);
@@ -113,6 +122,15 @@ class TabManager {
       else this._apply();
     } else this._apply();
     this._emit();
+  }
+
+  // 최근 닫은 일반 탭 다시 열기(크롬 Ctrl+Shift+T). 열 것이 없으면 null
+  reopenClosed() {
+    if (this.lockMode !== 'none') return null;
+    const e = this.closed.pop();
+    if (!e) return null;
+    if (isErpAppUrl(e.url, this.config)) { this.open(e.url, { fromKind: 'erp' }); return this.erp(); }
+    return this.createWebTab(e.url);
   }
 
   // 가장 오른쪽(최근) 일반 탭
@@ -164,7 +182,9 @@ class TabManager {
       return;
     }
     if (this.lockMode === 'erp' && tab.kind !== 'erp') return;
+    const changed = this.activeId !== id;
     this.activeId = id;
+    if (changed && this.onActivated) this.onActivated(id);
     if (this.split && tab.kind === 'web') this.rightId = id;
     if (this.split && this.erpShrunk && tab.kind === 'erp') this.erpShrunk = false; // ERP 탭을 누르면 다시 편다
     this._apply();
@@ -208,7 +228,10 @@ class TabManager {
   }
 
   _apply() {
-    const plan = this.layoutPlan();
+    const all = this.layoutPlan();
+    // 연결에 실패한 탭은 화면을 빼고, 그 자리에 셸이 쉬운 안내를 그린다(2.0.1)
+    const plan = all.filter((p) => !(this.tabs.get(p.id) || {}).error);
+    const failed = all.filter((p) => (this.tabs.get(p.id) || {}).error).map((p) => ({ id: p.id, bounds: p.bounds, info: this.tabs.get(p.id).error, url: this.tabs.get(p.id).url, kind: this.tabs.get(p.id).kind }));
     const want = new Set(plan.map((p) => p.id));
     for (const t of this.tabs.values()) {
       if (!want.has(t.id) && this.window.contentView.children.includes(t.view)) this.window.contentView.removeChildView(t.view);
@@ -220,6 +243,23 @@ class TabManager {
       t.view.setBounds(p.bounds);
     }
     if (this.onLayout) this.onLayout(this.splitInfo());
+    const key = JSON.stringify(failed);
+    if (key !== this._failedKey) {
+      this._failedKey = key;
+      if (this.onNetError) this.onNetError(failed);
+    }
+  }
+
+  // 연결 실패 안내의 [다시 시도]
+  retry(id) {
+    const tab = this.tabs.get(Number(id)) || this.active();
+    if (!tab) return;
+    const url = tab.failedUrl || tab.url;
+    tab.error = null;
+    this._apply();
+    this._emit();
+    if (url && (isWebUrl(url))) tab.view.webContents.loadURL(tab.kind === 'erp' ? toErpHost(url, this.config) : url).catch(() => {});
+    else tab.view.webContents.reload();
   }
 
   // 2분할 켜기·끄기. 오른쪽에 둘 일반 탭이 없으면 rightId는 비워 두고(main이 새 탭을 연다) false를 돌려준다
@@ -258,6 +298,7 @@ class TabManager {
   // 화면 잠금: 'none' | 'all' | 'erp'
   setLockMode(mode) {
     this.lockMode = ['all', 'erp'].includes(mode) ? mode : 'none';
+    if (this.lockMode !== 'none') this.closed.clear(); // 잠그면 닫은 탭 기록도 지운다(다음 사람이 되살리지 못하게)
     if (this.lockMode === 'erp' && this.erpId) this.activeId = this.erpId;
     this._apply();
     const cur = this.lockMode === 'all' ? null : this.active();
@@ -269,8 +310,9 @@ class TabManager {
   closeAllWeb() {
     for (const id of [...this.order]) {
       const t = this.tabs.get(id);
-      if (t && t.kind === 'web') this.close(id);
+      if (t && t.kind === 'web') this.close(id, { remember: false });
     }
+    this.closed.clear(); // 로그인을 지울 때 닫은 탭 기록도 함께
   }
 
   setContentBounds(bounds) {
@@ -389,15 +431,52 @@ class TabManager {
     wc.on('did-navigate-in-page', refresh);
     wc.on('did-start-loading', () => { tab.loading = true; this._emit(); });
     wc.on('did-stop-loading', () => { tab.loading = false; refresh(); });
-    wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
-      if (isMainFrame && code !== -3) {
-        tab.error = `${desc} (${code})`;
+    wc.on('did-fail-load', (_e, code, _desc, url, isMainFrame) => {
+      if (BB.isShowableFailure(code, isMainFrame)) {
+        tab.error = BB.netErrorInfo(code, url);
         tab.url = url;
+        tab.failedUrl = url;
+        tab.loading = false;
+        this._apply();
         this._emit();
       }
     });
-    wc.on('did-start-navigation', (_e, _url, _inPage, isMainFrame) => {
-      if (isMainFrame) tab.error = null;
+    wc.on('did-start-navigation', (_e, _url, inPage, isMainFrame) => {
+      if (isMainFrame && !inPage && tab.error) {
+        tab.error = null;
+        this._apply();
+      }
+    });
+    // 웹 페이지 오른쪽 단추 메뉴(2.0.1): main이 메뉴를 띄운다
+    wc.on('context-menu', (_e, params) => {
+      if (this.onContextMenu) this.onContextMenu(tab, params);
+    });
+    // Ctrl+마우스 휠 확대·축소(크롬처럼 단계로)
+    wc.on('zoom-changed', (_e, dir) => {
+      if (this.lockMode !== 'none') return;
+      wc.setZoomFactor(BB.zoomNext(wc.getZoomFactor(), dir === 'in' ? 1 : -1));
+      setTimeout(() => this._emit(), 50);
+    });
+    // 탭 아이콘(파비콘): main이 받아서 작은 그림으로 넘긴다
+    wc.on('page-favicon-updated', (_e, urls) => {
+      if (this.onFavicon) this.onFavicon(tab, urls);
+    });
+    wc.on('did-navigate', (_e, url) => {
+      // 다른 사이트로 가면 앞 사이트 아이콘을 지운다(새 아이콘이 오면 다시 채움)
+      try { if (tab.faviconHost && new URL(url).host !== tab.faviconHost) { tab.favicon = null; tab.faviconHost = null; } } catch { /* 무시 */ }
+    });
+    // 소리 나는 탭 표시
+    wc.on('audio-state-changed', (e) => {
+      tab.audible = !!(e && e.audible);
+      this._emit();
+    });
+    // 찾기 결과(Ctrl+F)
+    wc.on('found-in-page', (_e, r) => {
+      if (this.onFound) this.onFound(tab.id, { active: r.activeMatchOrdinal || 0, matches: r.matches || 0, final: !!r.finalUpdate });
+    });
+    // Esc: 불러오는 중일 때만 멈춤(크롬처럼). 페이지의 Esc는 그대로 페이지로 간다.
+    wc.on('before-input-event', (_e, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape' && !input.control && !input.alt && !input.meta && wc.isLoading()) wc.stop();
     });
   }
 
@@ -418,6 +497,9 @@ class TabManager {
           url: t.url,
           loading: t.loading,
           error: t.error || null,
+          favicon: t.favicon || null,
+          audible: !!t.audible,
+          zoom: typeof wc.getZoomFactor === 'function' ? Math.round(wc.getZoomFactor() * 100) : 100,
           canGoBack: wc.navigationHistory.canGoBack(),
           canGoForward: wc.navigationHistory.canGoForward(),
           agent: t.id === this.agentTabId,

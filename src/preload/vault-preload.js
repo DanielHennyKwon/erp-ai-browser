@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('vaultApi', {
   logoutNow: (host) => ipcRenderer.invoke('v:logout-now', String(host || '')),
   pwLogin: (id) => ipcRenderer.invoke('v:pw:login', String(id || '')),
   pwList: call('v:pw:list'),
+  usageList: call('v:usage:list'),
+  usageClear: call('v:usage:clear'),
   pwReveal: (id) => ipcRenderer.invoke('v:pw:reveal', String(id)),
   pwCopy: (id) => ipcRenderer.invoke('v:pw:copy', String(id)),
   pwOp: (op, args) => ipcRenderer.invoke('v:pw:op', String(op), args || {}),

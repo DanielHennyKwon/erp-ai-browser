@@ -86,7 +86,28 @@ async function render() {
   }
   if (section === 'bookmarks') return renderBookmarks();
   if (section === 'settings') return renderSettings(st);
+  if (section === 'usage') return renderUsage(st.lock);
   return renderPasswords(st.lock);
+}
+
+// ---------- 사용 기록(2.0.1) ----------
+// 언제 어느 사이트에 채우거나 보거나 복사했는지. 아이디·비밀번호 값은 적지 않아요.
+async function renderUsage(lock) {
+  if (!lock.unlocked) return renderLocked(lock);
+  let data;
+  try {
+    data = await call(api.usageList());
+  } catch (e) {
+    return render();
+  }
+  const fmt = (ms) => new Date(ms).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const rows = data.items.map((x) => h('div', { class: 'usage-row' }, h('span', { class: 'when' }, fmt(x.at)), h('b', { class: 'site' }, x.host), h('span', { class: 'what' + (x.action === 'copy' || x.action === 'reveal' || x.action === 'export' ? ' strong' : '') }, x.label)));
+  put(
+    h('h2', {}, '사용 기록'),
+    h('p', { class: 'muted' }, `언제 어느 사이트에 아이디·비밀번호를 채우거나 보거나 복사했는지 보여 줘요. 사이트와 시각만 적고 아이디·비밀번호는 적지 않아요. 최근 ${data.keepDays}일, 최대 ${data.max}개까지 이 PC에만 암호화해 둬요. 모르는 기록이 있으면 그 사이트 비밀번호를 바꿔 주세요.`),
+    h('div', { class: 'bar' }, h('button', { class: 'danger', onclick: async (e) => { if (confirm('사용 기록을 모두 지울까요? 비밀번호는 그대로예요.')) { await act(e.currentTarget, () => call(api.usageClear())); render(); } } }, '기록 지우기')),
+    h('div', { class: 'card' }, ...(rows.length ? rows : [h('p', { class: 'muted' }, '아직 기록이 없어요.')])),
+  );
 }
 
 // ---------- 북마크 ----------
