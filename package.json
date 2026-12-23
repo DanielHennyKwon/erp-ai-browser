@@ -1,7 +1,7 @@
 {
   "name": "erp-ai-browser",
   "productName": "ERP AI Browser",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "회사가 자기 DB에 설치한 ERP에 연결하고, 회사가 계약한 AI 키로 이 PC에서 바로 묻는 Windows용 업무 브라우저(운영사는 데이터를 갖지 않음)",
   "author": {
