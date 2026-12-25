@@ -26,6 +26,7 @@ class AgentRun {
   //   emit(state)                              // 셸로 진행 상황
   //   textRoot(kind)                           // 화면 글을 읽을 영역
   //   maxTabId() → 지금까지 만든 탭 번호 중 가장 큰 것(선택)
+  //   readTool(action, tab) → {ok, text} | agent-tools의 fail 결과   // 읽기만 하는 브라우저 도구(선택)
   //   openedBy(tabId, sinceId) → 그 탭이 새 창으로 연 탭 {id, kind, wc} | null (선택)
   // }
   constructor(deps, { goal, tabId, autoSafe }) {
@@ -40,6 +41,7 @@ class AgentRun {
     this.pending = null; // {resolve, kind:'approve'|'answer'}
     this.note = '';
     this.stopped = false;
+    this.toolResults = []; // 읽기 도구 결과(최근 2개). 다음 질문의 <페이지> 끝에 자료로 붙인다
     this.lastRisky = ''; // 마지막으로 실행한 되돌리기 어려운 동작(같은 것을 또 고르면 알려 줌)
     this.prevRisky = false; // 바로 앞 단계가 되돌리기 어려운 동작이었는지(확인 창 '확인' 단추가 이어받음)
     this.runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); // 작업 화면에서 같은 실행을 한 번만 기록하려고(0.9.0)
@@ -264,7 +266,7 @@ class AgentRun {
         } catch (err) {
           throw new Error(`탭을 읽지 못했어요: ${err.message || err}`);
         }
-        const page = { url: snap.url, title: snap.title, text: maskRrn(A.snapshotToText(snap)) };
+        const page = { url: snap.url, title: snap.title, text: maskRrn(A.snapshotToText(snap, this.toolResults.length ? 20000 : undefined) + this.toolResults.map((r) => `\n\n[브라우저 도구 결과: ${r.name}]\n${r.text}`).join('')) };
         const site = TG.taxSiteOf(snap.url);
         const closed = A.isClosedScreen(snap.text);
         const guide = site ? TG.compact(this.taxGuide || TG.match(snap.title), 900) : '';
@@ -390,11 +392,11 @@ class AgentRun {
         const out = await this._execute(tab, action);
         if (this.stopped) break;
         // 화면 넘기기·기다리기는 확인 창을 닫지 않으므로 앞 단계의 위험을 그대로 이어 간다.
-        if (!['scroll', 'wait'].includes(action.type)) this.prevRisky = out.ok && risk === 'risky';
+        if (!['scroll', 'wait'].includes(action.type) && !T.isRead(action.type)) this.prevRisky = out.ok && risk === 'risky';
         if (out.ok && riskKey) this.lastRisky = riskKey;
         if (out.ok) {
           step.status = 'ok';
-          this.history.push(`${step.action} → 됨`);
+          this.history.push(`${step.action} → 됨${T.isRead(action.type) ? "(결과는 <페이지> 끝의 '브라우저 도구 결과')" : ''}`);
           this._undoAfter(undoRec, step, this.d.getTab(this.tabId));
           // 누른 뒤 새 창(새 탭)이 열렸으면 그 탭으로 따라간다(세무 프로그램의 '새창으로 열기' 메뉴 등).
           const opened = this.d.openedBy && ['click', 'enter', 'type'].includes(action.type) ? this.d.openedBy(tab.id, since) : null;
@@ -436,6 +438,12 @@ class AgentRun {
     try {
       if (action.type === 'wait') {
         await sleep(1500);
+        return { ok: true };
+      }
+      if (T.isRead(action.type)) {
+        const r = this.d.readTool ? await this.d.readTool(action, tab) : T.fail('tool_off');
+        if (!r.ok) return r;
+        this.toolResults = [...this.toolResults, { name: A.describe(action), text: r.text }].slice(-2);
         return { ok: true };
       }
       if (action.type === 'back') {
