@@ -32,8 +32,16 @@ Windows용 Electron 업무 브라우저입니다. 왼쪽은 회사 웹 ERP 탭, 
 | 문서 읽기·요약(이 PC에서) | `src/main/docs.js` |
 | 세무 도움말 | `src/main/tax-guide.js`, `src/main/hometax-help.js` |
 | 비밀번호 보관함, 자리 비움 보호 | `src/main/vault-ui.js`, `src/main/guard-service.js` |
-| 창·탭을 잇고 셸 요청(`이름:동작`)을 받는 곳 | `src/main/main.js`, `src/main/tabs.js` |
+| 셸 화면이 부르는 통로(`이름:동작`)의 목록 | `src/main/channels.js` (표: `docs/channels.md`) |
+| 그 통로를 받는 곳 | `src/main/main.js`, 나눈 것은 `src/main/ipc/tax.js`·`src/main/ipc/work.js`·`src/main/ipc/guard.js` |
+| 창과 탭 | `src/main/main.js`, `src/main/tabs.js` |
 | 셸 화면과 통로 | `src/renderer/shell.js`, `src/preload/shell-preload.js` |
+
+## 셸 통로 더하기
+
+1. `src/main/channels.js`에 이름·하는 일·미치는 곳을 적습니다.
+2. 받는 함수를 맞는 `src/main/ipc/` 파일(없으면 새 파일)에, 부르는 함수를 `src/preload/shell-preload.js`에 넣습니다. 바뀌는 상태는 값으로 넘기지 말고 지금 값을 읽는 `get`으로 넘깁니다.
+3. `node scripts/build-agent-tools-doc.js`와 `npm test`를 돌립니다. main·preload·목록이 다르면 시험이 실패합니다.
 
 ## 맡기기 동작 더하기
 
