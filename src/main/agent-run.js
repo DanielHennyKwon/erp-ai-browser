@@ -40,6 +40,7 @@ class AgentRun {
     this.pending = null; // {resolve, kind:'approve'|'answer'}
     this.note = '';
     this.stopped = false;
+    this.lastRisky = ''; // 마지막으로 실행한 되돌리기 어려운 동작(같은 것을 또 고르면 알려 줌)
     this.prevRisky = false; // 바로 앞 단계가 되돌리기 어려운 동작이었는지(확인 창 '확인' 단추가 이어받음)
     this.runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); // 작업 화면에서 같은 실행을 한 번만 기록하려고(0.9.0)
     this.taxGuide = TG.match(this.goal); // 목표에서 찾은 세목(홈택스·위택스 안내용)
@@ -278,8 +279,8 @@ class AgentRun {
           if (this.stopped) break;
           if (!res || !res.ok) throw new Error((res && res.message) || 'AI가 답하지 못했어요');
           const p = A.parseReply(res.answer);
-          if (!p.error) parsed = p;
-          else if (tries === 1) throw new Error(p.error);
+          if (p.action) parsed = p;
+          else if (tries === 1) throw new Error(p.message);
           else retry = p;
         }
         if (this.stopped || !parsed) break;
@@ -298,8 +299,9 @@ class AgentRun {
         const judged = A.assess(action, el, tab.kind, { site, closed, prevRisky: this.prevRisky });
         let risk = judged.risk;
         if (action.type === 'navigate' && tab.kind === 'erp' && !this.d.isErpUrl(action.url)) risk = 'safe';
-        step.note = judged.note;
-        step.warn = A.NOTE_TEXT[judged.note] || '';
+        const riskKey = risk === 'risky' ? JSON.stringify([snap.url, A.describe(action, el)]) : '';
+        step.note = riskKey && riskKey === this.lastRisky ? 'repeat' : judged.note;
+        step.warn = A.NOTE_TEXT[step.note] || '';
         step.thought = parsed.thought;
         step.label = parsed.label || A.describe(action, el);
         step.action = A.describe(action, el);
@@ -387,7 +389,9 @@ class AgentRun {
         const undoRec = risk === 'risky' ? null : await this._undoBefore(tab, action, el);
         const out = await this._execute(tab, action);
         if (this.stopped) break;
-        this.prevRisky = out.ok && risk === 'risky';
+        // 화면 넘기기·기다리기는 확인 창을 닫지 않으므로 앞 단계의 위험을 그대로 이어 간다.
+        if (!['scroll', 'wait'].includes(action.type)) this.prevRisky = out.ok && risk === 'risky';
+        if (out.ok && riskKey) this.lastRisky = riskKey;
         if (out.ok) {
           step.status = 'ok';
           this.history.push(`${step.action} → 됨`);
@@ -403,7 +407,7 @@ class AgentRun {
           }
         } else {
           step.status = 'failed';
-          step.error = out.error;
+          step.error = out.message;
           step.code = out.code;
           this.history.push(`${step.action} → 실패 ${maskRrn(T.toAiLine(out))}`);
         }

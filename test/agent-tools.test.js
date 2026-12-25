@@ -22,7 +22,7 @@ test('목록의 모든 동작: 검사 통과, AI에게 보내는 설명·사람�
   const known = new Set(['safe', 'input', 'erp', 'risky', 'blocked']);
   for (const name of T.ACTIONS) {
     const r = T.validate({ type: name, ...GOOD[name] });
-    assert.equal(r.error, undefined, name);
+    assert.equal(r.code, undefined, name);
     assert.ok(q.includes(`- ${name}: `), `${name}: 질문에 설명이 있어야 함`);
     assert.notEqual(A.describe(r.action, null), name, `${name}: describe에 설명을 더할 것`);
     assert.ok(known.has(A.classify(r.action, null, 'erp')), name);
@@ -30,9 +30,12 @@ test('목록의 모든 동작: 검사 통과, AI에게 보내는 설명·사람�
 });
 
 test('모든 오류에 고치는 법이 있고, 모르는 코드는 failed로', () => {
+  const doc = DOC.render();
   for (const [code, e] of Object.entries(T.ERRORS)) {
-    assert.ok(e.message && e.fix, code);
     const f = T.fail(code);
+    assert.ok(f.message && f.fix && ['fixed', 'no'].includes(f.retry), code);
+    assert.equal(f.docs, `docs/agent-tools.md#${code}`);
+    assert.ok(doc.includes(`<a id="${code}"></a>`), `${code}: 문서에 자리가 있어야 함`);
     assert.equal(f.ok, false);
     assert.match(T.toAiLine(f), new RegExp(`^\\[${code}\\] .+고치는 법: .+`));
   }

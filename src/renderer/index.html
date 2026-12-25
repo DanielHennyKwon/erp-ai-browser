@@ -9,20 +9,20 @@
 <body>
   <header id="top">
     <div id="tabbar">
-      <div id="tabs"></div>
-      <button id="new-tab" class="icon" title="새 탭 (Ctrl+T)">+</button>
+      <div id="tabs" role="tablist" aria-label="열린 탭"></div>
+      <button id="new-tab" aria-label="새 탭" class="icon" title="새 탭 (Ctrl+T)">+</button>
     </div>
     <div id="toolbar">
-      <button id="back" class="icon" title="뒤로 (Alt+←)">←</button>
-      <button id="forward" class="icon" title="앞으로 (Alt+→)">→</button>
-      <button id="reload" class="icon" title="새로고침 (F5)">⟳</button>
+      <button id="back" aria-label="뒤로" class="icon" title="뒤로 (Alt+←)">←</button>
+      <button id="forward" aria-label="앞으로" class="icon" title="앞으로 (Alt+→)">→</button>
+      <button id="reload" aria-label="새로고침" class="icon" title="새로고침 (F5)">⟳</button>
       <form id="address-form">
         <span id="zone" class="zone"></span>
-        <input id="address" type="text" spellcheck="false" autocomplete="off" placeholder="주소나 검색어를 입력하세요" />
+        <input id="address" aria-label="주소나 검색어" type="text" spellcheck="false" autocomplete="off" placeholder="주소나 검색어를 입력하세요" />
         <button id="addr-ai" type="button" class="addr-ai" hidden title="이 글을 AI 옆 창에서 물어봐요. Enter는 지금처럼 검색">✦ AI에게 묻기 <kbd>Tab</kbd></button>
         <button id="zoom-badge" type="button" class="zoom-badge" hidden title="누르면 원래 크기(100%)로. Ctrl + / Ctrl - / Ctrl 0"></button>
       </form>
-      <button id="star" class="icon star" title="이 페이지 북마크 (ERP 로그인 뒤)" disabled>☆</button>
+      <button id="star" aria-label="이 페이지 북마크" class="icon star" title="이 페이지 북마크 (ERP 로그인 뒤)" disabled>☆</button>
       <button id="vault-quick" class="ghost" title="보관함: 이 사이트 아이디·비밀번호 채우기, 없으면 직접 추가 (ERP 로그인 뒤)">🔑 보관함</button>
       <span id="erp-who" class="who" title="ERP에 로그인한 사람과 지금 고른 회사"></span>
       <button id="start-tabs" class="ghost" title="고전·구글을 새 탭으로 열기(이미 있으면 그 탭으로). 오른쪽 단추로 누르면 하나만 가거나 시작할 때 열지 정해요">시작 탭</button>
@@ -37,7 +37,7 @@
     <!-- 북마크 줄(0.6.3, 0.6.6): 주소 줄 바로 아래 왼쪽 끝부터 오른쪽 끝까지 한 줄. 북마크·폴더는 여기 한 곳에만 -->
     <div id="bmbar">
       <div id="bmbar-items"></div>
-      <button id="bmbar-more" class="bm" hidden title="줄에 다 못 보인 북마크">»</button>
+      <button id="bmbar-more" aria-label="줄에 다 못 보인 북마크" class="bm" hidden title="줄에 다 못 보인 북마크">»</button>
       <span class="bm-gap"></span>
       <button id="bmbar-tools" class="bm tool" title="북마크 관리, 가져오기·내보내기, 비밀번호 보관함">북마크 ▾</button>
     </div>
@@ -48,11 +48,11 @@
   <!-- 페이지에서 찾기(2.0.1, Ctrl+F). main.js FIND_HEIGHT와 높이를 맞출 것 -->
   <form id="findbar" hidden>
     <span class="fb-icon">🔍</span>
-    <input id="find-input" type="text" spellcheck="false" autocomplete="off" placeholder="페이지에서 찾기" />
+    <input id="find-input" aria-label="페이지에서 찾을 글" type="text" spellcheck="false" autocomplete="off" placeholder="페이지에서 찾기" />
     <span id="find-count" class="fb-count"></span>
-    <button id="find-prev" type="button" class="icon" title="이전 (Shift+Enter)">↑</button>
-    <button id="find-next" type="button" class="icon" title="다음 (Enter)">↓</button>
-    <button id="find-close" type="button" class="icon" title="닫기 (Esc)">×</button>
+    <button id="find-prev" aria-label="찾기 이전" type="button" class="icon" title="이전 (Shift+Enter)">↑</button>
+    <button id="find-next" aria-label="찾기 다음" type="button" class="icon" title="다음 (Enter)">↓</button>
+    <button id="find-close" aria-label="찾기 닫기" type="button" class="icon" title="닫기 (Esc)">×</button>
   </form>
 
   <!-- 연결 실패 안내(2.0.1): 실패한 탭의 화면을 빼고 그 자리에 그린다 -->
@@ -61,7 +61,7 @@
   <!-- 2분할 가운데 줄(0.7.0): 끌어서 너비 바꾸기, 두 번 누르면 반반 -->
   <div id="split-handle" hidden title="끌어서 왼쪽·오른쪽 너비를 바꿔요. 두 번 누르면 반반"></div>
   <!-- 0.7.2: 왼쪽 ERP를 접었을 때의 띠. 누르면 다시 펴짐 -->
-  <button id="erp-strip" hidden title="ERP 다시 펴기">▸<span>ERP</span></button>
+  <button id="erp-strip" aria-label="ERP 다시 펴기" hidden title="ERP 다시 펴기">▸<span>ERP</span></button>
 
   <!-- 화면 잠금 -->
   <div id="lock" hidden>
@@ -81,7 +81,7 @@
         <button id="unlock-erp">ERP 다시 로그인으로 열기</button>
       </div>
       <form id="unlock-pin-form" hidden>
-        <input id="unlock-pin" type="password" autocomplete="off" placeholder="보관함 비밀번호" />
+        <input id="unlock-pin" aria-label="보관함 비밀번호로 잠금 풀기" type="password" autocomplete="off" placeholder="보관함 비밀번호" />
         <button type="submit">열기</button>
       </form>
       <p class="lock-msg" id="lock-msg"></p>
@@ -94,14 +94,14 @@
     <div class="task-head">
       <button id="task-title-btn" class="task-title" title="지난 작업 보기"><span id="task-title">새 작업</span><span class="caret">▾</span></button>
       <span class="sp"></span>
-      <button id="task-new" class="icon-btn" title="새 작업">✎</button>
-      <button id="task-collapse" class="icon-btn" title="AI 창 접기">⇥</button>
+      <button id="task-new" aria-label="새 작업" class="icon-btn" title="새 작업">✎</button>
+      <button id="task-collapse" aria-label="AI 창 접기" class="icon-btn" title="AI 창 접기">⇥</button>
     </div>
     <div id="task-menu" class="task-menu" hidden></div>
     <!-- 어떤 AI로 물을지(0.7.0): ERP 연결 AI(서버 경유) 또는 내 ChatGPT 구독. 0.7.1부터 기본 숨김(본사 AI는 Claude API만) -->
     <div id="ai-source" class="ai-source" hidden>
       <label for="ai-source-sel">AI</label>
-      <select id="ai-source-sel">
+      <select id="ai-source-sel" aria-label="AI 고르기">
         <option value="erp">ERP 연결 AI</option>
         <option value="chatgpt">내 ChatGPT 구독</option>
       </select>
@@ -150,19 +150,19 @@
           <div id="tab-card" class="tab-card" title="이 탭 내용을 함께 보냅니다. ×를 누르면 빼고 물어요">
             <span id="tc-icon" class="tc-icon"></span>
             <span class="tc-text"><b id="tc-title"></b><span id="tc-host"></span></span>
-            <button type="button" id="tc-x" class="tc-x" title="이 탭 내용 빼기">×</button>
+            <button type="button" id="tc-x" class="tc-x" aria-label="이 탭 내용 빼기" title="이 탭 내용 빼기">×</button>
           </div>
           <button type="button" id="tc-add" class="tc-add" hidden>＋ 지금 탭 넣기</button>
         </div>
-        <textarea id="question" rows="2" placeholder="AI 도우미에게 물어보세요. '안 읽은 메일 열어 줘'처럼 시키면 AI가 직접 해요"></textarea>
-        <input id="include-page" type="checkbox" checked hidden />
+        <textarea id="question" aria-label="AI에게 할 질문이나 맡길 일" rows="2" placeholder="AI 도우미에게 물어보세요. '안 읽은 메일 열어 줘'처럼 시키면 AI가 직접 해요"></textarea>
+        <input id="include-page" aria-label="지금 탭 내용을 질문에 넣기" type="checkbox" checked hidden />
         <div class="composer-foot">
-          <button type="button" id="plus-btn" class="icon-btn" title="빠른 작업: 요약·ERP 설명·비교·엑셀·신고 안내·지시함">＋</button>
+          <button type="button" id="plus-btn" aria-label="빠른 작업" class="icon-btn" title="빠른 작업: 요약·ERP 설명·비교·엑셀·신고 안내·지시함">＋</button>
           <button type="button" id="perm-btn" class="perm-btn" title="AI가 직접 할 때 얼마나 여쭤볼지"><span id="perm-label">먼저 묻기</span> ▾</button>
           <span class="sp"></span>
           <span id="ai-status" class="model"></span>
           <button type="button" id="task-stop" class="danger sm" hidden>멈추기</button>
-          <button type="submit" id="send" class="send" title="보내기 (Enter)">↑</button>
+          <button type="submit" id="send" aria-label="보내기" class="send" title="보내기 (Enter)">↑</button>
         </div>
         <div id="plus-menu" class="pop" hidden></div>
         <div id="perm-menu" class="pop" hidden></div>
@@ -181,10 +181,10 @@
           <ul id="conn-list" class="mod-list"></ul>
           <div id="conn-form" class="rt-form">
             <input id="conn-id" type="hidden" />
-            <input id="conn-name" maxlength="40" placeholder="이름 (예: 우리회사 ERP)" />
-            <input id="conn-erp" maxlength="300" placeholder="ERP 주소 (예: https://우리회사-erp.vercel.app)" />
-            <input id="conn-sb" maxlength="300" placeholder="Supabase 주소 (예: https://abcd1234.supabase.co)" />
-            <input id="conn-key" maxlength="400" placeholder="Supabase 공개 키 (sb_publishable_…)" autocomplete="off" spellcheck="false" />
+            <input id="conn-name" aria-label="ERP 연결 이름" maxlength="40" placeholder="이름 (예: 우리회사 ERP)" />
+            <input id="conn-erp" aria-label="ERP 주소" maxlength="300" placeholder="ERP 주소 (예: https://우리회사-erp.vercel.app)" />
+            <input id="conn-sb" aria-label="Supabase 주소" maxlength="300" placeholder="Supabase 주소 (예: https://abcd1234.supabase.co)" />
+            <input id="conn-key" aria-label="Supabase 공개 키" maxlength="400" placeholder="Supabase 공개 키 (sb_publishable_…)" autocomplete="off" spellcheck="false" />
             <div class="rt-row"><button id="conn-test" type="button">연결 시험</button><button id="conn-save" type="button" class="primary">저장하고 쓰기</button><button id="conn-new" type="button" class="link">새로 넣기</button></div>
             <div id="conn-msg" class="set-msg"></div>
           </div>
@@ -193,8 +193,8 @@
             <ol class="set-steps">
               <li><b>DB 만들기</b>: Supabase에서 새 프로젝트(지역 Northeast Asia (Seoul)). 프로젝트 주소와 공개 키(sb_publishable_…)를 위 칸에 넣어 두세요. <button type="button" class="link" data-site="supabase">Supabase 열기</button></li>
               <li><b>설치 묶음 고르기</b>: 운영사에서 받은 ERP 설치 묶음 파일(.erpbundle). 운영사 서명과 파일 지문을 이 PC에서 검사해요. <button type="button" id="bdl-pick">묶음 파일 고르기</button> <span id="bdl-info" class="rt-hint"></span></li>
-              <li><b>DB에 설치</b>: 빈 프로젝트에 설치 SQL을 한 번. <button type="button" id="bdl-unpack" disabled>폴더로 풀기</button>(install.sql을 SQL Editor에 붙여 넣기) 또는 Supabase 개인 토큰으로 바로: <input id="bdl-sbtoken" type="password" maxlength="200" placeholder="sbp_… (한 번만 쓰고 저장 안 함)" autocomplete="off" /> <button type="button" id="bdl-sql" disabled>설치 SQL 실행</button> 맨 끝 설치 코드를 적어 두세요.</li>
-              <li><b>화면 배포</b>: 풀어 둔 site 폴더를 회사 Vercel·Cloudflare Pages에 그대로 올리거나(빌드 명령 없음), Vercel 토큰으로 바로: <input id="bdl-project" maxlength="99" placeholder="프로젝트 이름 (예: uri-erp)" /> <input id="bdl-vtoken" type="password" maxlength="200" placeholder="Vercel 토큰 (한 번만 쓰고 저장 안 함)" autocomplete="off" /> <button type="button" id="bdl-deploy" disabled>Vercel에 올리기</button> <button type="button" class="link" data-site="vercel">Vercel 열기</button></li>
+              <li><b>DB에 설치</b>: 빈 프로젝트에 설치 SQL을 한 번. <button type="button" id="bdl-unpack" disabled>폴더로 풀기</button>(install.sql을 SQL Editor에 붙여 넣기) 또는 Supabase 개인 토큰으로 바로: <input id="bdl-sbtoken" aria-label="Supabase 개인 토큰" type="password" maxlength="200" placeholder="sbp_… (한 번만 쓰고 저장 안 함)" autocomplete="off" /> <button type="button" id="bdl-sql" disabled>설치 SQL 실행</button> 맨 끝 설치 코드를 적어 두세요.</li>
+              <li><b>화면 배포</b>: 풀어 둔 site 폴더를 회사 Vercel·Cloudflare Pages에 그대로 올리거나(빌드 명령 없음), Vercel 토큰으로 바로: <input id="bdl-project" aria-label="Vercel 프로젝트 이름" maxlength="99" placeholder="프로젝트 이름 (예: uri-erp)" /> <input id="bdl-vtoken" aria-label="Vercel 토큰" type="password" maxlength="200" placeholder="Vercel 토큰 (한 번만 쓰고 저장 안 함)" autocomplete="off" /> <button type="button" id="bdl-deploy" disabled>Vercel에 올리기</button> <button type="button" class="link" data-site="vercel">Vercel 열기</button></li>
               <li><b>인증 주소</b>: Supabase Authentication > URL Configuration의 Site URL을 ERP 주소로.</li>
               <li><b>처음 관리자</b>: ERP에서 가입 → 로그인 → '이 ERP 관리자 되기'에 설치 코드.</li>
               <li><b>여기에 등록</b>: 위 칸의 ERP 주소를 확인하고 [연결 시험] → [저장하고 쓰기].</li>
@@ -211,7 +211,7 @@
           <div id="aik-body">
             <label class="set-field">AI 회사 <select id="aik-provider"></select></label>
             <div id="aik-has" class="set-msg"></div>
-            <input id="aik-key" type="password" maxlength="400" placeholder="API 키" autocomplete="off" spellcheck="false" />
+            <input id="aik-key" aria-label="AI 회사 API 키" type="password" maxlength="400" placeholder="API 키" autocomplete="off" spellcheck="false" />
             <label class="set-field">모델 <select id="aik-model"><option value="">키 시험 뒤 골라요</option></select></label>
             <label class="set-check"><input id="aik-ack" type="checkbox" /> <span id="aik-ack-text">이 AI 회사로 보내는 것은 회사의 개인정보 국외 이전이에요. 회사 개인정보처리방침에 알렸거나 알릴 거예요.</span></label>
             <div class="rt-row"><button id="aik-test" type="button">키 시험</button><button id="aik-save" type="button" class="primary">저장하고 쓰기</button><button id="aik-clear" type="button" class="link danger">이 키 지우기</button><button id="aik-console" type="button" class="link">키 만들러 가기</button></div>
@@ -231,13 +231,13 @@
           <div id="safe-show" hidden>
             <p class="set-warn">아래 복구 문구를 종이에 그대로 옮겨 적어 금고·서랍 등 안전한 곳에 두세요. 이 화면을 닫으면 다시 볼 수 없고, 잃어버리면 아무도(운영사도) 되살릴 수 없어요. 사진·메일·메신저로 보내지 마세요.</p>
             <pre id="safe-phrase" class="safe-phrase"></pre>
-            <input id="safe-typed" maxlength="20" placeholder="적어 둔 문구의 마지막 두 묶음 (예: AB12CD34)" autocomplete="off" />
+            <input id="safe-typed" aria-label="복구 문구 확인: 마지막 두 묶음" maxlength="20" placeholder="적어 둔 문구의 마지막 두 묶음 (예: AB12CD34)" autocomplete="off" />
             <div class="rt-row"><button id="safe-ok" type="button" class="primary">적어 뒀어요, 금고 시작</button></div>
           </div>
           <div id="safe-open" hidden>
             <p class="rt-hint">다른 PC에서 만든 금고를 이어 쓰거나 이 PC를 새로 설치했을 때: 복구 문구(또는 조각 2개)를 넣어 주세요.</p>
-            <input id="safe-p1" maxlength="80" placeholder="복구 문구 또는 조각 1" autocomplete="off" spellcheck="false" />
-            <input id="safe-p2" maxlength="80" placeholder="조각 2 (조각으로 나눈 경우)" autocomplete="off" spellcheck="false" />
+            <input id="safe-p1" aria-label="복구 문구 또는 조각 1" maxlength="80" placeholder="복구 문구 또는 조각 1" autocomplete="off" spellcheck="false" />
+            <input id="safe-p2" aria-label="복구 문구 조각 2" maxlength="80" placeholder="조각 2 (조각으로 나눈 경우)" autocomplete="off" spellcheck="false" />
             <div class="rt-row"><button id="safe-unlock" type="button">문구로 열기</button></div>
           </div>
           <label id="safe-anchor-row" class="set-check" hidden><input id="safe-anchor" type="checkbox" /> 사슬 끝 지문을 하루 한 번 비트코인 공개 타임스탬프(OpenTimestamps)에 고정 · 지문 32바이트만 보내고 장부 내용은 안 나가요</label>
@@ -287,8 +287,8 @@
           <summary>마디 <span id="rt-b-count" class="rt-count"></span><button id="rt-b-new" class="link">+ 새 마디</button></summary>
           <p class="rt-hint">마디는 이름 붙인 지시 한 개예요. 세트에 차례로 넣어 한 번에 돌릴 수 있어요.</p>
           <div id="rt-b-form" class="rt-form" hidden>
-            <input id="rt-b-name" maxlength="60" placeholder="마디 이름 (예: 홈택스 원천세 화면 열기)" />
-            <textarea id="rt-b-text" rows="3" maxlength="1200" placeholder="지시 내용"></textarea>
+            <input id="rt-b-name" aria-label="마디 이름" maxlength="60" placeholder="마디 이름 (예: 홈택스 원천세 화면 열기)" />
+            <textarea id="rt-b-text" aria-label="마디 지시 내용" rows="3" maxlength="1200" placeholder="지시 내용"></textarea>
             <div class="rt-row"><label><input type="radio" name="rt-b-mode" value="agent" checked /> 맡기기 (AI가 직접)</label><label><input type="radio" name="rt-b-mode" value="ask" /> 물어보기 (답만)</label></div>
             <div class="rt-row"><button id="rt-b-save" class="primary">저장</button><button id="rt-b-cancel" class="link">취소</button></div>
           </div>
@@ -298,22 +298,22 @@
           <summary>세트·루틴 <span id="rt-s-count" class="rt-count"></span><button id="rt-s-new" class="link">+ 새 세트</button></summary>
           <p class="rt-hint">세트는 마디 여러 개를 차례로 돌립니다. 조건을 넣으면 루틴이 되어 그때마다 다시 돌아요. 루틴도 맡기기와 같은 안전장치를 지켜, 저장·제출·결제·삭제·발송·서명은 직접 확인하실 때까지 멈춰 기다립니다.</p>
           <div id="rt-s-form" class="rt-form" hidden>
-            <input id="rt-s-name" maxlength="60" placeholder="세트 이름 (예: 매일 아침 메일 확인)" />
+            <input id="rt-s-name" aria-label="세트 이름" maxlength="60" placeholder="세트 이름 (예: 매일 아침 메일 확인)" />
             <div class="rt-label">마디 (차례대로)</div>
             <ol id="rt-s-picked" class="rt-picked"></ol>
-            <div class="rt-row"><select id="rt-s-add"></select><button id="rt-s-add-btn">넣기</button></div>
+            <div class="rt-row"><select id="rt-s-add" aria-label="세트에 넣을 마디"></select><button id="rt-s-add-btn">넣기</button></div>
             <label class="rt-label" for="rt-s-url">시작 주소 (시간 루틴은 꼭 필요)</label>
-            <input id="rt-s-url" placeholder="https://… (비우면 지금 탭에서 시작)" />
+            <input id="rt-s-url" aria-label="세트 시작 주소" placeholder="https://… (비우면 지금 탭에서 시작)" />
             <div class="rt-label">언제 다시 돌릴까요</div>
-            <div class="rt-row"><select id="rt-s-trig">
+            <div class="rt-row"><select id="rt-s-trig" aria-label="루틴을 돌릴 때">
               <option value="none">직접 실행할 때만</option>
               <option value="daily">매일 정해진 시각</option>
               <option value="every">몇 분마다</option>
               <option value="site">특정 사이트를 열면</option>
             </select></div>
-            <div id="rt-s-daily" class="rt-row" hidden><input id="rt-s-at" type="time" value="09:00" /><span id="rt-s-days" class="rt-days"></span></div>
-            <div id="rt-s-every" class="rt-row" hidden><input id="rt-s-min" type="number" min="10" max="1440" step="5" value="60" /> 분마다 (10분 이상)</div>
-            <div id="rt-s-site" class="rt-row" hidden><input id="rt-s-host" placeholder="예: hometax.go.kr" /></div>
+            <div id="rt-s-daily" class="rt-row" hidden><input id="rt-s-at" aria-label="루틴 시각" type="time" value="09:00" /><span id="rt-s-days" class="rt-days"></span></div>
+            <div id="rt-s-every" class="rt-row" hidden><input id="rt-s-min" aria-label="몇 분마다" type="number" min="10" max="1440" step="5" value="60" /> 분마다 (10분 이상)</div>
+            <div id="rt-s-site" class="rt-row" hidden><input id="rt-s-host" aria-label="루틴을 돌릴 사이트" placeholder="예: hometax.go.kr" /></div>
             <label class="rt-row"><input id="rt-s-on" type="checkbox" checked /> 루틴 켜기</label>
             <div class="rt-row"><button id="rt-s-save" class="primary">저장</button><button id="rt-s-cancel" class="link">취소</button></div>
           </div>
@@ -358,7 +358,7 @@
         <div id="agent-result"></div>
       </div>
       <form id="agent-form" class="composer">
-        <textarea id="agent-goal-input" rows="3" placeholder="맡길 일을 적어 주세요. 예) 국세청 사이트에서 이 거래처 사업자 상태 확인해 줘"></textarea>
+        <textarea id="agent-goal-input" aria-label="AI에게 맡길 일" rows="3" placeholder="맡길 일을 적어 주세요. 예) 국세청 사이트에서 이 거래처 사업자 상태 확인해 줘"></textarea>
         <div class="composer-foot">
           <label class="include" title="되돌릴 수 있는 단계(입력·고르기·평범한 누르기·이동, ERP는 칸 입력·고르기·메뉴 링크)는 묻지 않고 AI가 판단해 실행하고, 최근 10번까지 [되돌리기]로 되돌릴 수 있어요. 저장·삭제·제출·결제·덮어쓰기 단추와 ERP의 다른 단추는 계속 여쭤보고, 비밀번호 칸·홈택스 제출·납부·서명은 하지 않아요."><input id="agent-auto" type="checkbox" checked /> 묻지 않고 판단해서 실행 (최근 10번 되돌리기)</label>
           <button type="submit" id="agent-start" class="primary">맡기기</button>

@@ -5,7 +5,7 @@ const A = require('../src/main/agent');
 
 test('AI 답에서 한 단계 꺼내기', () => {
   const r = A.parseReply('좋아요.\n```json\n{"thought":"검색칸이 보여요","action":{"type":"type","id":3,"text":"123-45-67890","enter":true},"label":"검색칸에 번호 입력"}\n```');
-  assert.equal(r.error, undefined);
+  assert.equal(r.code, undefined);
   assert.deepEqual(r.action, { type: 'type', id: 3, text: '123-45-67890', enter: true });
   assert.equal(r.label, '검색칸에 번호 입력');
   // 블록 없이 JSON만
@@ -14,12 +14,12 @@ test('AI 답에서 한 단계 꺼내기', () => {
 });
 
 test('AI 답이 틀리면 실행하지 않음', () => {
-  assert.ok(A.parseReply('모르겠어요').error);
-  assert.ok(A.parseReply('```json\n{"action":{"type":"rm -rf"}}\n```').error);
-  assert.ok(A.parseReply('{"action":{"type":"click"}}').error, '번호 없는 클릭');
-  assert.ok(A.parseReply('{"action":{"type":"click","id":"abc"}}').error);
-  assert.ok(A.parseReply('{"action":{"type":"navigate","url":"javascript:alert(1)"}}').error);
-  assert.ok(A.parseReply('{"action":{"type":"navigate","url":"file:///C:/x"}}').error);
+  assert.ok(A.parseReply('모르겠어요').code);
+  assert.ok(A.parseReply('```json\n{"action":{"type":"rm -rf"}}\n```').code);
+  assert.ok(A.parseReply('{"action":{"type":"click"}}').code, '번호 없는 클릭');
+  assert.ok(A.parseReply('{"action":{"type":"click","id":"abc"}}').code);
+  assert.ok(A.parseReply('{"action":{"type":"navigate","url":"javascript:alert(1)"}}').code);
+  assert.ok(A.parseReply('{"action":{"type":"navigate","url":"file:///C:/x"}}').code);
   assert.equal(A.parseReply('{"action":{"type":"navigate","url":"https://www.nts.go.kr/"}}').action.url, 'https://www.nts.go.kr/');
 });
 

@@ -16,6 +16,8 @@ function renderTabs() {
     const el = document.createElement('div');
     el.className = `tab ${t.kind}` + (t.id === state.activeId ? ' active' : '') + (state.split && t.id === state.rightId ? ' right' : '') + (t.loading ? ' loading' : '') + (t.agent ? ' agent' : '') + (t.error ? ' failed' : '');
     el.title = t.url || '';
+    el.setAttribute('role', 'tab');
+    el.setAttribute('aria-selected', String(t.id === state.activeId));
     if (t.kind === 'erp') {
       const pin = document.createElement('span');
       pin.className = 'pin';
@@ -59,6 +61,7 @@ function renderTabs() {
       close.className = 'close';
       close.textContent = '×';
       close.title = '탭 닫기 (Ctrl+W)';
+      close.setAttribute('aria-label', '탭 닫기');
       close.addEventListener('click', (e) => {
         e.stopPropagation();
         api.closeTab(t.id);
@@ -97,6 +100,7 @@ function renderToolbar() {
   $('forward').disabled = !t || !t.canGoForward;
   $('reload').textContent = t && t.loading ? '✕' : '⟳';
   $('reload').title = t && t.loading ? '멈추기' : '새로고침 (F5)';
+  $('reload').setAttribute('aria-label', t && t.loading ? '멈추기' : '새로고침');
   const zone = $('zone');
   zone.className = 'zone ' + (t ? t.kind : 'web');
   zone.textContent = t && t.kind === 'erp' ? 'ERP 전용' : '일반';
@@ -1201,6 +1205,7 @@ api.onBookmarkState((st) => {
   b.textContent = bmState.bookmarked ? '★' : '☆';
   b.classList.toggle('on', !!bmState.bookmarked);
   b.title = !bmState.ready ? bmState.message || 'ERP에 로그인하면 쓸 수 있어요' : bmState.bookmarked ? '북마크에서 빼기' : '이 페이지 북마크';
+  b.setAttribute('aria-label', bmState.bookmarked ? '북마크에서 빼기' : '이 페이지 북마크');
 });
 $('star').addEventListener('click', async () => {
   const r = await api.bookmarkToggle();
