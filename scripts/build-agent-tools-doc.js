@@ -1,11 +1,12 @@
 'use strict';
-// docs/agent-tools.md를 코드에서 만든다. 손으로 고치지 않는다.
+// docs/agent-tools.md와 docs/channels.md를 코드에서 만든다. 손으로 고치지 않는다.
 // 사용: node scripts/build-agent-tools-doc.js          → 파일을 새로 씀
-// 시험(test/agent-tools.test.js)이 문서가 코드와 같은지 본다.
+// 시험(test/agent-tools.test.js, test/channels.test.js)이 문서가 코드와 같은지 본다.
 const fs = require('node:fs');
 const path = require('node:path');
 const T = require('../src/main/agent-tools');
 const A = require('../src/main/agent');
+const CH = require('../src/main/channels');
 
 const OUT = path.join(__dirname, '..', 'docs', 'agent-tools.md');
 
@@ -63,7 +64,8 @@ function render() {
 if (require.main === module) {
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, render());
-  console.log(`${path.relative(process.cwd(), OUT)} 새로 씀`);
+  fs.writeFileSync(path.join(path.dirname(OUT), 'channels.md'), CH.toMarkdown());
+  console.log('docs/agent-tools.md, docs/channels.md 새로 씀');
 }
 
 module.exports = { render, CASES, verdict, OUT };

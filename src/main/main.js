@@ -12,6 +12,9 @@ const { readTables, defaultFileName } = require('./tables');
 const { buildXlsx, parseMarkdownTables } = require('./xlsx');
 const { AgentRun } = require('./agent-run');
 const { runReadTool } = require('./agent-read-tools');
+const { setupGuardIpc } = require('./ipc/guard');
+const { setupTaxIpc } = require('./ipc/tax');
+const { setupWorkIpc } = require('./ipc/work');
 const { VaultService } = require('./vault');
 const { makeSafeStorageCipher, ProfileStore, profileKey } = require('./vault/store');
 const { RoutineBook } = require('./routines');
@@ -22,7 +25,6 @@ const TG = require('./tax-guide');
 const RT = require('./tax-rates');
 const EG = require('./erp-guide');
 const FUND = require('./fund'); // 투자·운용 업종 묶음(2026-12-18 초안)
-const AT = require('./asset-tax');
 const G = require('./guard');
 const { GuardService } = require('./guard-service');
 const ST = require('./start-tabs');
@@ -35,7 +37,6 @@ const { ErpPopups } = require('./erp-popups');
 const M = require('./modules');
 const { AiGate } = require('./ai-gate');
 const DOCS = require('./docs');
-const HELP = require('./hometax-help');
 const CONN = require('./connection'); // 내 ERP 연결(2.0): 회사 자기 DB·화면
 const AD = require('./ai-direct'); // 내 AI(2.0): 회사 키로 이 PC에서 AI 회사로 바로
 const { AiKeyBook } = require('./ai-keys');
@@ -1399,44 +1400,12 @@ function setupIpc() {
   on('tab:dragend', (id) => tabDragEnd(id));
   on('tab:menu', (req) => tabMenu(req && req.id, req));
 
-  // 내 ChatGPT 구독(0.7.0)
-  handle('chatgpt:state', () => ({ ...chatgpt.state(), erp: erpConfirmed(), allowed: chatGptAllowed() }));
-  handle('chatgpt:connect', async () => {
-    if (!chatGptAllowed()) return { ok: false, message: '이 브라우저의 AI는 Claude만 씁니다.' };
-    if (!erpConfirmed()) return { ok: false, message: 'ERP에 로그인한 뒤 연결할 수 있어요.' };
-    sendChatGpt();
-    const p = chatgpt.connect();
-    setTimeout(sendChatGpt, 300);
-    const res = await p;
-    if (res.ok) chatgpt.setUse(true);
-    sendChatGpt();
-    refreshQuota(true);
-    return res;
-  });
-  handle('chatgpt:cancel', () => { chatgpt.cancel(); sendChatGpt(); return { ok: true }; });
-  handle('chatgpt:disconnect', () => { const r = chatgpt.disconnect(); sendChatGpt(); refreshQuota(true); return r; });
-  handle('chatgpt:models', () => chatgpt.models());
-  handle('chatgpt:model', (m) => { chatgpt.setModel(String(m || '')); sendChatGpt(); return { ok: true }; });
-  handle('chatgpt:use', (v) => { chatgpt.setUse(!!v); sendChatGpt(); refreshQuota(true); return { ok: true }; });
-  handle('chatgpt:welcomed', () => { chatgpt.setWelcomed(); return { ok: true }; });
-  on('chatgpt:usage', () => shell.openExternal('https://chatgpt.com/settings/usage'));
+  // 일별 통로. 상태는 바뀌므로 값을 넘기지 않고 읽을 때마다 지금 값을 돌려준다.
+  const ipc = { handle, on };
+  setupGuardIpc(ipc, { get chatgpt() { return chatgpt; }, get guard() { return guard; }, chatGptAllowed, sendChatGpt, refreshQuota, clearWebLogins, erpConfirmed });
+  setupTaxIpc(ipc, { get tabs() { return tabs; }, get mods() { return mods; }, get erpWatcher() { return erpWatcher; }, erpConfirmed, fundOn, fundCtx, localToday });
+  setupWorkIpc(ipc, { taskCall, routinesState, routineCall, runRoutineSet });
 
-  // 로그인 상태 보호(자리 비움·다시 로그인)
-  handle('guard:get', () => guard.view());
-  handle('guard:save', (req) => guard.save(String(req?.role || ''), req?.policy || {}));
-  handle('guard:reset', (role) => guard.reset(String(role || '')));
-  handle('guard:start-fresh', (v) => guard.setStartFresh(!!v));
-  handle('guard:shared', (v) => guard.setSharedPc(!!v));
-  handle('guard:logout-all', () => guard.logoutEverything('자리를 뜬다고 해서'));
-  handle('guard:lock', () => {
-    guard.lock('직접 잠가서');
-    return { ok: true };
-  });
-  handle('guard:unlock', (req) => guard.unlock(String(req?.method || 'hello'), String(req?.pin || '')));
-  handle('guard:clear-web', async () => {
-    await clearWebLogins();
-    return { ok: true, message: '일반 탭을 닫고 일반 탭 로그인(구글 등)을 지웠어요.' };
-  });
 
   // AI: 사용자가 사이드패널에서 누를 때만 탭 글을 읽는다.
   // 셸 쪽 요청 종류: chat, summarize, explain_erp, compare + (0.6.0) reconcile(연결 점검), tax_step(홈택스 화면 단계).
@@ -1501,59 +1470,8 @@ function setupIpc() {
     return askVia({ module, mode, question: question.slice(0, 4000), page, erpPage, tabKind: target ? target.kind : null });
   });
 
-  // 신고 안내(홈택스·위택스): 세목 목록, 지금 탭이 홈택스·위택스인지, 목표 글에 맞는 세목
-  const taxOff = () => (M.enabled(mods, 'tax') ? null : { ok: false, message: '세무 실무 모듈이 꺼져 있어요. ⚙ 모듈에서 켜 주세요.' });
-  handle('guide:list', () => {
-    if (taxOff()) return { ...taxOff(), taxes: [] };
-    const t = tabs.active();
-    const url = t ? t.view.webContents.getURL() : '';
-    const hit = TG.match(t ? t.view.webContents.getTitle() : '');
-    const inErp = erpConfirmed(); // 양도·상속·증여는 ERP 로그인 뒤에만(0.6.4)
-    const taxes = TG.list().filter((x) => inErp || x.id !== 'asset');
-    const suggest = hit ? (hit.group === 'asset' ? (inErp ? 'asset' : null) : hit.id) : inErp ? 'asset' : null;
-    return { taxes, site: TG.taxSiteOf(url), suggest: suggest || (taxes[0] && taxes[0].id) };
-  });
-  handle('guide:get', (id) => {
-    if (taxOff()) return taxOff();
-    const t = TG.get(String(id || ''));
-    if (t && t.group === 'asset' && !erpConfirmed()) return { ok: false, message: 'ERP에 로그인하면 양도·상속·증여 안내를 볼 수 있어요.' };
-    return t ? { ok: true, id: t.id, name: t.name, site: t.site, markdown: TG.toMarkdown(t) } : { ok: false, message: '그 세목 안내가 없어요.' };
-  });
-  // 양도·상속·증여 통합 메뉴: 세목 → 신고 유형 → 경로·기한·단계·첨부·확인할 것 (이 PC 안 정리본, AI로 보내지 않음)
-  // 양도·상속·증여 메뉴는 ERP 로그인이 확인된 뒤에만(0.6.4)
-  const assetLocked = () => taxOff() || (erpConfirmed() ? null : { ok: false, locked: true, message: 'ERP에 로그인하면 양도·상속·증여 메뉴를 쓸 수 있어요.' });
-  handle('asset:menu', () => assetLocked() || AT.menu());
-  handle('asset:view', (req) => assetLocked() || AT.view(String(req?.tax || ''), String(req?.type || '')) || null);
-  handle('asset:due', (req) => {
-    if (assetLocked()) return assetLocked();
-    const r = AT.dueDate(String(req?.tax || ''), String(req?.type || ''), String(req?.date || ''));
-    if (!r.ok) return r;
-    return { ...r, daysLeft: AT.daysLeft(r.date, localToday()) };
-  });
-  handle('asset:goal', (req) => (erpConfirmed() ? AT.agentGoal(String(req?.tax || ''), String(req?.type || '')) : ''));
-
-  // 투자·운용(2026-12-18 초안): 업종이 투자·자산운용이고 회사 ERP에 그 메뉴가 있을 때만. 계산·전표는 ERP 화면에서.
-  const fundLocked = () => (fundOn() ? null : { ok: false, locked: true, message: '이 회사 ERP에는 투자·운용 메뉴가 없어요.' });
-  handle('fund:menu', () => fundLocked() || { ok: true, ...FUND.menu(), tab: fundCtx().tab });
-  handle('fund:open', async (req) => {
-    if (fundLocked()) return fundLocked();
-    const erp = tabs.erp();
-    if (!erp) return { ok: false, message: 'ERP 탭이 열려 있지 않아요.' };
-    tabs.activate(erp.id);
-    let r = null;
-    try { r = await erp.view.webContents.executeJavaScript(FUND.openScript(String(req?.tab || '')), true); } catch { r = null; }
-    setTimeout(() => erpWatcher && erpWatcher.check(), 500);
-    return r && r.ok ? { ok: true } : { ok: false, message: 'ERP에서 투자·운용 화면을 열지 못했어요. 쉬운 화면이거나 이 메뉴 권한이 꺼져 있는지 ERP에서 확인해 주세요.' };
-  });
-
   // PC 보안 점검 창(코어 보호). 이 PC를 읽기만 하고, 결과는 밖으로 보내지 않는다.
   on('pcsec:open', () => { if (pcsecUi) pcsecUi.open(); });
-
-  // 홈택스·위택스 첫 화면만 새 탭으로 연다(다른 주소는 받지 않음).
-  on('guide:open', (site) => {
-    const url = site === 'wetax' ? TG.WETAX_HOME : TG.HOMETAX_HOME;
-    tabs.createWebTab(url);
-  });
 
   // 표 → 엑셀: 지금 탭의 표를 읽어 이 PC에 .xlsx로 저장한다. AI나 서버로 보내지 않는다.
   handle('tables:excel', async () => {
@@ -1602,32 +1520,6 @@ function setupIpc() {
   on('agent:show-tab', () => {
     if (agent && tabs.tabs.has(agent.tabId)) tabs.activate(agent.tabId);
   });
-
-  // AI 도우미 작업(0.9.0)
-  handle('tasks:list', () => taskCall((b) => b.list()));
-  handle('tasks:get', (id) => taskCall((b) => b.get(String(id || ''))));
-  handle('tasks:new', (req) => taskCall((b) => b.create({ project: String(req?.project || '') })));
-  handle('tasks:append', (req) => taskCall((b) => b.append(String(req?.id || ''), req?.msg && typeof req.msg === 'object' ? req.msg : {})));
-  handle('tasks:rename', (req) => taskCall((b) => b.rename(String(req?.id || ''), String(req?.title || ''))));
-  handle('tasks:remove', (id) => taskCall((b) => b.remove(String(id || ''))));
-  handle('tasks:set-project', (req) => taskCall((b) => b.setProject(String(req?.id || ''), String(req?.project || ''))));
-  handle('tasks:project-add', (name) => taskCall((b) => b.addProject(String(name || ''))));
-  handle('tasks:project-rename', (req) => taskCall((b) => b.renameProject(String(req?.id || ''), String(req?.name || ''))));
-  handle('tasks:project-del', (id) => taskCall((b) => b.removeProject(String(id || ''))));
-
-  // 업무 지시함·루틴(0.8.0)
-  handle('routines:get', () => routinesState());
-  handle('routines:history-del', (id) => routineCall((b) => b.removeHistory(String(id || ''))));
-  handle('routines:history-clear', () => routineCall((b) => b.clearHistory()));
-  handle('routines:block-save', (req) => routineCall((b) => {
-    const h = req && req.fromHistory ? b.historyItem(req.fromHistory) : null;
-    b.saveBlock(h ? { name: h.text.slice(0, 30), text: h.text, mode: h.mode } : { id: req?.id, name: req?.name, text: req?.text, mode: req?.mode });
-  }));
-  handle('routines:block-del', (id) => routineCall((b) => b.removeBlock(String(id || ''))));
-  handle('routines:set-save', (req) => routineCall((b) => b.saveSet({ id: req?.id, name: req?.name, blockIds: req?.blockIds, trigger: req?.trigger, startUrl: req?.startUrl, enabled: !!req?.enabled })));
-  handle('routines:set-enable', (req) => routineCall((b) => b.setEnabled(String(req?.id || ''), !!req?.on)));
-  handle('routines:set-del', (id) => routineCall((b) => b.removeSet(String(id || ''))));
-  handle('routines:run', (id) => runRoutineSet(String(id || ''), 'manual'));
 
   // ---------- 코어와 모듈(1.0) ----------
   handle('modules:get', () => ({ modules: M.publicState(mods, indList()), erp: erpOn(), profile: profileState() }));
@@ -1837,14 +1729,6 @@ function setupIpc() {
     const r = lastDocs.get(String(req?.id || ''));
     if (!r) return { ok: false, message: '다시 끌어다 놓아 주세요.' };
     return askVia({ module: 'docs', mode: 'summarize', question: String(req?.question || '').slice(0, 2000), page: { url: '', title: r.name, text: EG.maskRrn(DOCS.textForAi(r, config.maxPageChars || 20000)) }, tabKind: 'web' });
-  });
-
-  // 세무 실무 모듈(1.0): 홈택스 세목별 신고 절차 도움말(이 PC 안의 정리본, AI로 보내지 않음)
-  handle('help:list', () => (M.enabled(mods, 'tax') ? { ok: true, items: HELP.list(), source: HELP.SOURCE } : { ok: false, message: '세무 실무 모듈이 꺼져 있어요. 설정 > 모듈에서 켜 주세요.' }));
-  handle('help:get', (id) => {
-    if (!M.enabled(mods, 'tax')) return { ok: false, message: '세무 실무 모듈이 꺼져 있어요.' };
-    const h = HELP.get(String(id || ''));
-    return h ? { ok: true, ...h } : { ok: false, message: '그 세목 도움말이 없어요.' };
   });
 
   handle('clip:copy', (text) => {
