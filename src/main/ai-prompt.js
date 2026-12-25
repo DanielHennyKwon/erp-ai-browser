@@ -29,8 +29,10 @@ const TASK = {
 두 자료에서 같은 항목을 찾을 수 없으면 억지로 짝짓지 말고 그렇다고 쓰세요. 두 자료에 없는 숫자는 만들지 마세요.`,
 };
 
-const attr = (v) => String(v || '').replace(/"/g, "'").slice(0, 300);
-const addr = (v) => String(v || '').slice(0, 2000).replace(/"/g, '%22');
+const attr = (v) => String(v || '').replace(/"/g, "'").replace(/[<>]/g, ' ').slice(0, 300);
+// 자료 글이 자료의 끝 표시(</페이지> 등)를 흉내 내 지시처럼 보이지 않게, 그 표시의 꺾쇠만 바꾼다(글은 그대로 보임).
+const fence = (v) => String(v || '').replace(/<(?=\s*\/?\s*(?:페이지|자료|안내))/g, '＜');
+const addr = (v) => String(v || '').slice(0, 2000).replace(/"/g, '%22').replace(/</g, '%3C').replace(/>/g, '%3E');
 
 // request: { mode, question, page:{url,title,text}, erpPage?, tabKind }
 // 돌려줌: { ok, instructions, input } 또는 { ok:false, message }
@@ -40,8 +42,8 @@ function buildPrompt(request) {
   const page = (request && request.page) || {};
   const erpPage = mode === 'compare' ? (request && request.erpPage) || {} : {};
   const tabKind = request && (request.tabKind === 'erp' || request.tabKind === 'web') ? request.tabKind : null;
-  const pageText = String(page.text || '').slice(0, mode === 'compare' ? MAX_CMP : MAX_PAGE);
-  const erpText = String(erpPage.text || '').slice(0, MAX_CMP);
+  const pageText = fence(page.text).slice(0, mode === 'compare' ? MAX_CMP : MAX_PAGE);
+  const erpText = fence(erpPage.text).slice(0, MAX_CMP);
   if (mode === 'chat' && !question) return { ok: false, message: '질문을 입력해 주세요' };
   if ((mode === 'summarize' || mode === 'explain_erp') && !pageText.trim()) return { ok: false, message: '읽을 글이 있는 페이지가 아닙니다' };
   if (mode === 'compare' && (!pageText.trim() || !erpText.trim())) return { ok: false, message: '비교할 두 화면의 글이 모두 있어야 해요' };
@@ -57,4 +59,4 @@ function buildPrompt(request) {
   return { ok: true, instructions: SYSTEM, input };
 }
 
-module.exports = { buildPrompt, SYSTEM, TASK, MAX_PAGE, MAX_CMP, MAX_Q };
+module.exports = { buildPrompt, fence, SYSTEM, TASK, MAX_PAGE, MAX_CMP, MAX_Q };

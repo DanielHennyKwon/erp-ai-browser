@@ -20,6 +20,7 @@ const CASES = [
   ['ERP의 칸에 입력(저장 전)', { type: 'type', id: 1, text: 'x' }, field(), 'erp', {}],
   ['ERP의 단추 누르기', { type: 'click', id: 1 }, button('행 추가'), 'erp', {}],
   ['저장·삭제·이체·승인 단추', { type: 'click', id: 1 }, button('저장'), 'erp', {}],
+  ['공유·초대·권한 변경·내보내기 단추', { type: 'click', id: 1 }, button('권한 변경'), 'web', {}],
   ['이미 넣은 값을 덮어쓰는 단추', { type: 'click', id: 1 }, button('새로불러오기'), 'web', {}],
   ['마감된 화면에 입력', { type: 'type', id: 1, text: 'x' }, field(), 'erp', { closed: true }],
   ['홈택스·위택스 신고서 제출·납부·서명', { type: 'click', id: 1 }, button('신고서 제출하기'), 'web', { site: 'hometax' }],
@@ -53,8 +54,8 @@ function render() {
   }
   out.push('', '## 확인 절차', '', '아래 표는 `agent.js`의 `assess`·`needsApproval`을 실제로 불러 만든 것입니다.', '', '| 상황 | 기본(단계마다 확인) | 묻지 않고 판단해서 실행 |', '| --- | --- | --- |');
   for (const [name, action, el, tab, ctx] of CASES) out.push(`| ${name} | ${verdict(action, el, tab, ctx, false)} | ${verdict(action, el, tab, ctx, true)} |`);
-  out.push('', '## 오류', '', '실패하면 AI는 `[코드] 무엇이. 고치는 법: …` 한 줄을 받습니다. 사람 화면에는 고치는 법을 뺀 문장만 보입니다.', '', '| 코드 | 무엇이 | 고치는 법 |', '| --- | --- | --- |');
-  for (const [code, e] of Object.entries(T.ERRORS)) out.push(`| \`${code}\` | ${cell(e.message)} | ${cell(e.fix)} |`);
+  out.push('', '## 오류', '', '오류의 꼴: `{ ok: false, code, message, fix, retry, docs }`. AI는 `[코드] 무엇이. 고치는 법: …` 한 줄을 받고, 사람 화면에는 고치는 법을 뺀 문장만 보입니다.', '', '| 코드 | 무엇이 | 고치는 법 | 다시 해도 되나 |', '| --- | --- | --- | --- |');
+  for (const [code, e] of Object.entries(T.ERRORS)) out.push(`| <a id="${code}"></a>\`${code}\` | ${cell(e.message)} | ${cell(e.fix)} | ${e.retry === 'no' ? '아니요' : '고쳐서'} |`);
   return `${out.join('\n')}\n`;
 }
 

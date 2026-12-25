@@ -29,40 +29,42 @@ const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 const ACTIONS = Object.freeze(TOOLS.map((t) => t.name));
 
 // 오류: message는 사람과 AI가 함께 보고, fix는 AI가 다음에 할 일이다.
+// retry: 'fixed' 고쳐서 다시 해도 됨 | 'no' 다시 하지 말고 다른 길이나 사람에게
 const ERRORS = Object.freeze({
   // AI 답의 형식
-  no_json: { message: 'AI 답에서 다음 단계를 찾지 못했어요', fix: '설명 글 없이 ```json 블록 하나로만 답하세요.' },
-  bad_json: { message: 'AI 답 형식이 올바르지 않아요', fix: '따옴표·쉼표·괄호를 확인해 JSON 하나로 다시 답하세요. 글 안의 큰따옴표는 \\"로 쓰세요.' },
-  unknown_action: { message: 'AI가 모르는 동작을 골랐어요', fix: `type은 ${ACTIONS.join('·')} 중 하나만 쓰세요.` },
-  no_ref: { message: '누를 곳 번호가 없어요', fix: 'id에 <페이지> 목록의 [번호]를 숫자로 넣으세요. 맞는 번호가 없으면 scroll이나 ask를 쓰세요.' },
-  missing_param: { message: '동작에 필요한 값이 빠졌어요', fix: '빠진 값을 넣어 같은 동작을 다시 고르세요.' },
-  bad_url: { message: '이동할 주소가 올바르지 않아요', fix: 'https://로 시작하는 전체 주소를 쓰세요.' },
-  not_web_url: { message: '웹 주소만 열 수 있어요', fix: 'https:// 주소만 쓰세요. 파일이나 스크립트 주소는 열지 않아요.' },
+  no_json: { retry: 'fixed', message: 'AI 답에서 다음 단계를 찾지 못했어요', fix: '설명 글 없이 ```json 블록 하나로만 답하세요.' },
+  bad_json: { retry: 'fixed', message: 'AI 답 형식이 올바르지 않아요', fix: '따옴표·쉼표·괄호를 확인해 JSON 하나로 다시 답하세요. 글 안의 큰따옴표는 \\"로 쓰세요.' },
+  unknown_action: { retry: 'fixed', message: 'AI가 모르는 동작을 골랐어요', fix: `type은 ${ACTIONS.join('·')} 중 하나만 쓰세요.` },
+  no_ref: { retry: 'fixed', message: '누를 곳 번호가 없어요', fix: 'id에 <페이지> 목록의 [번호]를 숫자로 넣으세요. 맞는 번호가 없으면 scroll이나 ask를 쓰세요.' },
+  missing_param: { retry: 'fixed', message: '동작에 필요한 값이 빠졌어요', fix: '빠진 값을 넣어 같은 동작을 다시 고르세요.' },
+  bad_url: { retry: 'fixed', message: '이동할 주소가 올바르지 않아요', fix: 'https://로 시작하는 전체 주소를 쓰세요.' },
+  not_web_url: { retry: 'no', message: '웹 주소만 열 수 있어요', fix: 'https:// 주소만 쓰세요. 파일이나 스크립트 주소는 열지 않아요.' },
   // 화면에서 실행한 결과
-  element_gone: { message: '그 번호의 요소가 화면에서 사라졌어요', fix: '번호는 단계마다 새로 매겨져요. 새 목록에서 같은 이름의 번호를 다시 찾으세요.' },
-  element_disabled: { message: '누를 수 없는 상태예요', fix: '먼저 채워야 할 칸이나 골라야 할 것이 있는지 화면에서 확인하세요.' },
-  secret_field: { message: '비밀 칸에는 입력하지 않아요', fix: '입력하지 말고 ask로 사용자에게 넘기세요.' },
-  not_select: { message: '고르기 칸이 아니에요', fix: '눌러서 여는 목록이면 click으로 열고, 다음 단계에서 보기를 누르세요.' },
-  option_not_found: { message: '그 보기를 찾지 못했어요', fix: '화면에 있는 보기의 글을 그대로 쓰세요.' },
-  option_ambiguous: { message: '비슷한 보기가 여러 개예요', fix: '적힌 보기 가운데 하나의 글을 전부 그대로 쓰세요.' },
-  no_history: { message: '뒤로 갈 페이지가 없어요', fix: 'navigate로 주소를 열거나 화면의 메뉴를 누르세요.' },
-  no_erp_tab: { message: 'ERP 탭이 없어요', fix: 'ERP에서 할 일이면 ask로 사용자에게 ERP를 열어 달라고 하세요.' },
-  failed: { message: '실행하지 못했어요', fix: '화면을 다시 보고 다른 방법을 고르세요. 같은 동작을 되풀이하지 마세요.' },
+  element_gone: { retry: 'fixed', message: '그 번호의 요소가 화면에서 사라졌어요', fix: '번호는 단계마다 새로 매겨져요. 새 목록에서 같은 이름의 번호를 다시 찾으세요.' },
+  element_disabled: { retry: 'fixed', message: '누를 수 없는 상태예요', fix: '먼저 채워야 할 칸이나 골라야 할 것이 있는지 화면에서 확인하세요.' },
+  secret_field: { retry: 'no', message: '비밀 칸에는 입력하지 않아요', fix: '입력하지 말고 ask로 사용자에게 넘기세요.' },
+  not_select: { retry: 'no', message: '고르기 칸이 아니에요', fix: '눌러서 여는 목록이면 click으로 열고, 다음 단계에서 보기를 누르세요.' },
+  option_not_found: { retry: 'fixed', message: '그 보기를 찾지 못했어요', fix: '화면에 있는 보기의 글을 그대로 쓰세요.' },
+  option_ambiguous: { retry: 'fixed', message: '비슷한 보기가 여러 개예요', fix: '적힌 보기 가운데 하나의 글을 전부 그대로 쓰세요.' },
+  no_history: { retry: 'no', message: '뒤로 갈 페이지가 없어요', fix: 'navigate로 주소를 열거나 화면의 메뉴를 누르세요.' },
+  no_erp_tab: { retry: 'no', message: 'ERP 탭이 없어요', fix: 'ERP에서 할 일이면 ask로 사용자에게 ERP를 열어 달라고 하세요.' },
+  failed: { retry: 'no', message: '실행하지 못했어요', fix: '화면을 다시 보고 다른 방법을 고르세요. 같은 동작을 되풀이하지 마세요.' },
 });
+const DOCS = 'docs/agent-tools.md';
 
 const oneLine = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-// 오류 하나를 만든다. detail은 어느 값이 틀렸는지 같은 덧붙일 말(짧게).
+// 오류 하나를 만든다: { ok:false, code, message, fix, retry, docs }. detail은 어느 값이 틀렸는지 같은 덧붙일 말(짧게).
 function fail(code, detail = '') {
   const known = Object.hasOwn(ERRORS, code) ? code : 'failed';
   const e = ERRORS[known];
   const d = oneLine(detail, 300);
-  return { ok: false, code: known, error: d ? `${e.message}: ${d}` : e.message, fix: e.fix };
+  return { ok: false, code: known, message: d ? `${e.message}: ${d}` : e.message, fix: e.fix, retry: e.retry, docs: `${DOCS}#${known}` };
 }
 
 // AI에게 보낼 한 줄: [코드] 무엇이 · 고치는 법
 function toAiLine(f) {
-  return `[${f.code}] ${f.error}. 고치는 법: ${f.fix}`;
+  return `[${f.code}] ${f.message}. 고치는 법: ${f.fix}`;
 }
 
 // AI가 고른 동작 하나를 검사한다. { action } 또는 fail(...)

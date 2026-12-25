@@ -6,6 +6,7 @@
 const { readErpSession } = require('./erp-session');
 const { GRID_READ } = require('./agent');
 const { maskRrn } = require('./erp-guide');
+const { fence } = require('./ai-prompt');
 
 const CLIENT = 'erp-ai-browser/2.0.1';
 
@@ -72,8 +73,8 @@ async function askAI(config, request, erpWebContents, companyId) {
         mode: request.mode,
         question: request.question || '',
         tabKind: request.tabKind,
-        page: { url: page.url || '', title: page.title || '', text: page.text || '' },
-        ...(erpPage ? { erp_page: { url: erpPage.url || '', title: erpPage.title || '', text: erpPage.text || '' } } : {}),
+        page: { url: page.url || '', title: page.title || '', text: fence(page.text) },
+        ...(erpPage ? { erp_page: { url: erpPage.url || '', title: erpPage.title || '', text: fence(erpPage.text) } } : {}),
         company_id: companyId || session.company || null,
         module: request.module || null, // 1.0: 어느 모듈의 요청인지(서버가 모르면 무시)
         client: CLIENT,
