@@ -3,6 +3,7 @@
 // Electron 객체는 deps로 받아서, 시험에서는 가짜 탭으로 돌릴 수 있다.
 
 const A = require('./agent');
+const T = require('./agent-tools');
 const TG = require('./tax-guide');
 const { maskRrn } = require('./erp-guide');
 
@@ -270,14 +271,16 @@ class AgentRun {
         this._emit();
 
         let parsed = null;
+        let retry = null; // 지난 답을 실행하지 않은 까닭(무엇이 틀렸고 어떻게 고치는지 AI에게 알려 한 번 다시 묻는다)
         for (let tries = 0; tries < 2 && !parsed; tries++) {
-          const question = A.buildQuestion({ goal: this.goal, history: this.history, tabKind: tab.kind, stepNo: n, note: tries ? '지난 답의 형식이 틀렸어요. JSON 블록 하나만 답하세요.' : this.note, site, guide, closed });
+          const question = A.buildQuestion({ goal: this.goal, history: this.history, tabKind: tab.kind, stepNo: n, note: this.note, retry, site, guide, closed });
           const res = await this.d.ask({ question, page, tabKind: tab.kind });
           if (this.stopped) break;
           if (!res || !res.ok) throw new Error((res && res.message) || 'AI가 답하지 못했어요');
           const p = A.parseReply(res.answer);
           if (!p.error) parsed = p;
           else if (tries === 1) throw new Error(p.error);
+          else retry = p;
         }
         if (this.stopped || !parsed) break;
         this.note = '';
@@ -401,7 +404,8 @@ class AgentRun {
         } else {
           step.status = 'failed';
           step.error = out.error;
-          this.history.push(`${step.action} → 실패: ${out.error}`);
+          step.code = out.code;
+          this.history.push(`${step.action} → 실패 ${maskRrn(T.toAiLine(out))}`);
         }
         this._emit();
         if (n === A.MAX_STEPS) {
@@ -431,7 +435,7 @@ class AgentRun {
         return { ok: true };
       }
       if (action.type === 'back') {
-        if (!tab.wc.navigationHistory.canGoBack()) return { ok: false, error: '뒤로 갈 페이지가 없어요' };
+        if (!tab.wc.navigationHistory.canGoBack()) return T.fail('no_history');
         tab.wc.navigationHistory.goBack();
         await this._settle(tab);
         return { ok: true };
@@ -446,7 +450,7 @@ class AgentRun {
         }
         if (tab.kind === 'web' && this.d.isErpAppUrl(url)) {
           const erp = this.d.erpTab();
-          if (!erp) return { ok: false, error: 'ERP 탭이 없어요' };
+          if (!erp) return T.fail('no_erp_tab');
           await this._overlay(false);
           this.tabId = erp.id;
           erp.wc.loadURL(url).catch(() => {});
@@ -458,11 +462,11 @@ class AgentRun {
         return { ok: true };
       }
       const res = await this._jsAt(tab, action.id, A.actScript(action));
-      if (!res || !res.ok) return { ok: false, error: (res && res.error) || '실행하지 못했어요' };
+      if (!res || !res.ok) return T.fail(res && res.code, res && res.detail);
       await this._settle(tab);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: String(err.message || err) };
+      return T.fail('failed', err.message || err);
     }
   }
 }
