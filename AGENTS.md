@@ -23,6 +23,7 @@ Windows용 Electron 업무 브라우저입니다. 왼쪽은 회사 웹 ERP 탭, 
 | 하려는 일 | 볼 곳 |
 | --- | --- |
 | 맡기기에서 AI가 쓸 동작·오류 | `src/main/agent-tools.js` (표: `docs/agent-tools.md`) |
+| 맡기기에서 AI가 부르는 읽기 도구(표, 신고 안내, 기한) | `src/main/agent-read-tools.js` |
 | 화면 읽기, AI에게 묻는 글, 위험 판정 | `src/main/agent.js` |
 | 맡기기 한 건의 진행(읽기 → 묻기 → 확인 → 실행) | `src/main/agent-run.js` |
 | AI로 보내기 전 확인, AI 회사 호출, 가명 처리 | `src/main/ai-gate.js`, `src/main/ai-direct.js`, `src/main/pseudo.js` |
@@ -39,4 +40,5 @@ Windows용 Electron 업무 브라우저입니다. 왼쪽은 회사 웹 ERP 탭, 
 1. `src/main/agent-tools.js`의 `TOOLS`에 이름·하는 일·값을 적습니다. 새 실패가 생기면 `ERRORS`에 코드와 **고치는 법**을 함께 적습니다.
 2. `src/main/agent.js`의 `assess`에 위험 판정을, `describe`에 사람에게 보일 설명을 더합니다. 판정을 빠뜨리면 시험이 실패합니다.
 3. 실행은 `src/main/agent-run.js`의 `_execute`(이동 등) 또는 `src/main/agent.js`의 `actScript`(화면 안)에 넣습니다. 실패는 `T.fail(코드, 덧붙일 말)`로 돌려줍니다.
+   화면을 바꾸지 않는 읽기 도구는 `TOOLS`에 `read: true`로 적고 `src/main/agent-read-tools.js`에 넣습니다.
 4. `node scripts/build-agent-tools-doc.js`로 문서를 새로 만들고 `npm test`를 돌립니다.

@@ -13,12 +13,13 @@ const ROOT = path.join(__dirname, '..');
 // 동작마다 맞는 값의 보기
 const GOOD = {
   click: { id: 1 }, type: { id: 1, text: 'a' }, select: { id: 1, option: '1월' }, enter: { id: 1 }, scroll: {}, navigate: { url: 'https://a.example/' },
-  back: {}, wait: {}, done: {}, ask: {},
+  back: {}, wait: {}, done: {}, ask: {}, read_tables: {}, tax_guide: { tax: 'vat' }, tax_due: { tax: 'jeungyeo', filing: 'cash', date: '2026-01-02' },
 };
 
 test('목록의 모든 동작: 검사 통과, AI에게 보내는 설명·사람에게 보일 설명·위험 판정이 있음', () => {
   assert.deepEqual(Object.keys(GOOD).sort(), [...T.ACTIONS].sort(), '동작을 더하면 여기에도 보기를 더할 것');
   const q = A.buildQuestion({ goal: 'x', history: [], tabKind: 'web', stepNo: 1 });
+  for (const t of T.TOOLS) assert.ok(!('type' in t.params), `${t.name}: 값 이름 type은 동작 이름과 겹침`);
   const known = new Set(['safe', 'input', 'erp', 'risky', 'blocked']);
   for (const name of T.ACTIONS) {
     const r = T.validate({ type: name, ...GOOD[name] });

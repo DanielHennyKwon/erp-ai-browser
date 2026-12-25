@@ -15,6 +15,7 @@ const field = (extra = {}) => ({ tag: 'input', type: 'text', autocomplete: '', n
 // 확인 절차 보기: [설명, 동작, 요소, 탭, 상황]. 판정은 실제 함수(assess·needsApproval)가 한다.
 const CASES = [
   ['화면 넘기기', { type: 'scroll' }, null, 'web', {}],
+  ['읽기 도구(표·신고 안내·기한)', { type: 'read_tables' }, null, 'erp', {}],
   ['일반 웹에서 메뉴 단추 누르기', { type: 'click', id: 1 }, button('조회'), 'web', {}],
   ['일반 웹의 칸에 입력', { type: 'type', id: 1, text: 'x' }, field(), 'web', {}],
   ['ERP의 칸에 입력(저장 전)', { type: 'type', id: 1, text: 'x' }, field(), 'erp', {}],
@@ -45,12 +46,12 @@ function render() {
     '',
     '## 동작',
     '',
-    '| type | 하는 일 | 값(?는 없어도 됨) |',
-    '| --- | --- | --- |',
+    '| type | 하는 일 | 값(?는 없어도 됨) | 읽기만 |',
+    '| --- | --- | --- | --- |',
   ];
   for (const t of T.TOOLS) {
     const ps = Object.entries(t.params).map(([k, p]) => `\`${k}${p.required ? '' : '?'}\` ${p.kind === 'choice' ? p.values.join(' 또는 ') : p.desc}`);
-    out.push(`| \`${t.name}\` | ${cell(t.summary)} | ${cell(ps.join(', ') || '없음')} |`);
+    out.push(`| \`${t.name}\` | ${cell(t.summary)} | ${cell(ps.join(', ') || '없음')} | ${t.read ? '예' : ''} |`);
   }
   out.push('', '## 확인 절차', '', '아래 표는 `agent.js`의 `assess`·`needsApproval`을 실제로 불러 만든 것입니다.', '', '| 상황 | 기본(단계마다 확인) | 묻지 않고 판단해서 실행 |', '| --- | --- | --- |');
   for (const [name, action, el, tab, ctx] of CASES) out.push(`| ${name} | ${verdict(action, el, tab, ctx, false)} | ${verdict(action, el, tab, ctx, true)} |`);

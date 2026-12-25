@@ -402,7 +402,7 @@ function isNavLink(el) {
 function assess(action, el, tabKind, ctx = {}) {
   const t = action.type;
   const r = (risk, note = '') => ({ risk, note });
-  if (['wait', 'done', 'ask', 'scroll'].includes(t)) return r('safe');
+  if (['wait', 'done', 'ask', 'scroll'].includes(t) || T.isRead(t)) return r('safe');
   if (t === 'navigate' || t === 'back') return r(tabKind === 'erp' ? 'erp' : 'safe');
   if (!el) return r('risky');
   const text = `${el.label} ${el.name} ${el.formSubmit || ''}`;
@@ -459,11 +459,11 @@ const NOTE_TEXT = {
 //    (ERP는 누르는 즉시 서버에 저장될 수 있어 되돌릴 수 없음)
 //  - 실행하지 않는 것: 'blocked'(비밀 칸, 홈택스·위택스 제출·납부·서명·동의)
 //  - 묻지 않는 것: 일반 탭의 입력·고르기·평범한 누르기·이동, ERP 탭의 칸 입력·고르기(값을 되돌릴 수 있음)·메뉴 링크·이동
-// auto가 꺼져 있으면 스크롤·기다리기 말고는 모두 묻는다.
+// auto가 꺼져 있으면 스크롤·기다리기·읽기 도구 말고는 모두 묻는다.
 function needsApproval(risk, action, auto, el = null) {
   if (risk === 'blocked') return false; // 실행하지 않음
   if (risk === 'risky') return true;
-  if (['scroll', 'wait', 'done', 'ask'].includes(action.type)) return false;
+  if (['scroll', 'wait', 'done', 'ask'].includes(action.type) || T.isRead(action.type)) return false;
   if (!auto) return true;
   if (risk === 'erp') {
     if (action.type === 'type' || action.type === 'select') return !!action.enter;
@@ -544,6 +544,9 @@ function describe(action, el) {
     case 'navigate': return `${action.url} 열기`;
     case 'back': return '뒤로 가기';
     case 'wait': return '잠시 기다리기';
+    case 'read_tables': return action.index ? `화면의 ${action.index}번째 표 읽기` : '화면의 표 읽기';
+    case 'tax_guide': return '신고 안내 보기';
+    case 'tax_due': return `${action.date} 기준 신고 기한 계산`;
     case 'done': return '끝';
     case 'ask': return '사용자에게 묻기';
     default: return action.type;

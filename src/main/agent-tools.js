@@ -5,6 +5,8 @@
 // 동작을 더하거나 바꾸는 순서는 AGENTS.md의 「맡기기 동작 더하기」.
 
 // 값의 종류: ref(화면 목록의 번호) | text | flag(true일 때만 참) | choice | url
+// int는 1 이상의 정수다. read: true인 동작은 화면을 바꾸지 않고 읽기만 해서 사람에게 묻지 않는다(하는 일은 agent-read-tools.js).
+// 값 이름으로 type은 쓰지 않는다(동작 이름과 겹침).
 // required: 없으면 실행하지 않고 AI에게 다시 묻는다. text는 빈 글('')을 허용하고, nonEmpty면 빈 글도 거절한다.
 const REF = Object.freeze({ kind: 'ref', required: true, desc: '<페이지> 목록의 번호' });
 
@@ -21,11 +23,20 @@ const TOOLS = Object.freeze([
   { name: 'navigate', summary: '주소를 연다', params: { url: { kind: 'url', required: true, desc: 'https:// 주소' } } },
   { name: 'back', summary: '앞 화면으로 돌아간다', params: {} },
   { name: 'wait', summary: '화면이 뜨기를 잠깐 기다린다', params: {} },
+  { name: 'read_tables', read: true, summary: '지금 화면의 표를 줄·칸 그대로 읽는다. 숫자를 맞춰 볼 때 쓴다', params: { index: { kind: 'int', desc: '표 번호, 비우면 표 목록' } } },
+  { name: 'tax_guide', read: true, summary: '세목별 신고 메뉴 경로·단계·기한 안내를 본다', params: { tax: { kind: 'text', required: true, nonEmpty: true, max: 40, desc: 'vat·jongso·corp·wonchun 등, 모르면 ?' } } },
+  {
+    name: 'tax_due',
+    read: true,
+    summary: '양도·상속·증여 신고 기한을 날짜로 계산한다',
+    params: { tax: { kind: 'text', required: true, nonEmpty: true, max: 40, desc: 'yangdo·sangsok·jeungyeo' }, filing: { kind: 'text', required: true, nonEmpty: true, max: 40, desc: '신고 유형, 모르면 ?를 넣어 목록 받기' }, date: { kind: 'text', required: true, nonEmpty: true, max: 40, desc: '사건일 YYYY-MM-DD' } },
+  },
   { name: 'done', summary: '일을 끝낸다', params: { answer: { kind: 'text', max: 6000, desc: '찾은 내용이나 결과' } } },
   { name: 'ask', summary: '사람에게 묻고 답을 기다린다', params: { question: { kind: 'text', max: 1000, fallback: '어떻게 할까요?', desc: '물을 것' } } },
 ].map((t) => Object.freeze(t)));
 
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
+const isRead = (name) => !!(BY_NAME.get(name) || {}).read;
 const ACTIONS = Object.freeze(TOOLS.map((t) => t.name));
 
 // 오류: message는 사람과 AI가 함께 보고, fix는 AI가 다음에 할 일이다.
@@ -48,6 +59,12 @@ const ERRORS = Object.freeze({
   option_ambiguous: { retry: 'fixed', message: '비슷한 보기가 여러 개예요', fix: '적힌 보기 가운데 하나의 글을 전부 그대로 쓰세요.' },
   no_history: { retry: 'no', message: '뒤로 갈 페이지가 없어요', fix: 'navigate로 주소를 열거나 화면의 메뉴를 누르세요.' },
   no_erp_tab: { retry: 'no', message: 'ERP 탭이 없어요', fix: 'ERP에서 할 일이면 ask로 사용자에게 ERP를 열어 달라고 하세요.' },
+  // 읽기 도구
+  tool_off: { retry: 'no', message: '이 도구는 지금 쓸 수 없어요', fix: '화면에서 직접 찾거나 ask로 사용자에게 알리세요.' },
+  login_needed: { retry: 'no', message: 'ERP에 로그인해야 쓸 수 있어요', fix: 'ask로 사용자에게 ERP 로그인을 부탁하세요. 대신 로그인하지 마세요.' },
+  no_tables: { retry: 'no', message: '이 화면에서 표를 찾지 못했어요', fix: '화면 글을 보고 일하세요. 화면 글에 없는 숫자는 지어내지 말고 ask로 물으세요.' },
+  bad_choice: { retry: 'fixed', message: '쓸 수 없는 값이에요', fix: '적힌 값 가운데 하나를 그대로 쓰세요.' },
+  bad_date: { retry: 'fixed', message: '날짜가 올바르지 않아요', fix: 'YYYY-MM-DD로 쓰세요. 날짜를 모르면 짐작하지 말고 ask로 물으세요.' },
   failed: { retry: 'no', message: '실행하지 못했어요', fix: '화면을 다시 보고 다른 방법을 고르세요. 같은 동작을 되풀이하지 마세요.' },
 });
 const DOCS = 'docs/agent-tools.md';
@@ -79,6 +96,10 @@ function validate(raw) {
       const id = Number(v);
       if (missing || !Number.isInteger(id) || id < 1) return fail('no_ref', missing ? '' : `받은 값 ${oneLine(JSON.stringify(v), 40)}`);
       action[key] = id;
+    } else if (p.kind === 'int') {
+      if (missing) continue;
+      if (!Number.isInteger(Number(v)) || Number(v) < 1) return fail('bad_choice', `${key} ${oneLine(JSON.stringify(v), 40)}, 1 이상의 정수`);
+      action[key] = Number(v);
     } else if (p.kind === 'flag') {
       action[key] = v === true;
     } else if (p.kind === 'choice') {
@@ -109,4 +130,4 @@ function promptSpec() {
   }).join('\n');
 }
 
-module.exports = { TOOLS, ACTIONS, ERRORS, fail, toAiLine, validate, promptSpec };
+module.exports = { TOOLS, ACTIONS, isRead, ERRORS, fail, toAiLine, validate, promptSpec };

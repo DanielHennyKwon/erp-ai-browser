@@ -11,6 +11,7 @@ const { ErpWatcher } = require('./erp-session');
 const { readTables, defaultFileName } = require('./tables');
 const { buildXlsx, parseMarkdownTables } = require('./xlsx');
 const { AgentRun } = require('./agent-run');
+const { runReadTool } = require('./agent-read-tools');
 const { VaultService } = require('./vault');
 const { makeSafeStorageCipher, ProfileStore, profileKey } = require('./vault/store');
 const { RoutineBook } = require('./routines');
@@ -1527,9 +1528,7 @@ function setupIpc() {
     if (assetLocked()) return assetLocked();
     const r = AT.dueDate(String(req?.tax || ''), String(req?.type || ''), String(req?.date || ''));
     if (!r.ok) return r;
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    return { ...r, daysLeft: AT.daysLeft(r.date, today) };
+    return { ...r, daysLeft: AT.daysLeft(r.date, localToday()) };
   });
   handle('asset:goal', (req) => (erpConfirmed() ? AT.agentGoal(String(req?.tax || ''), String(req?.type || '')) : ''));
 
@@ -2027,6 +2026,12 @@ function routineTick() {
   }
 }
 
+// 이 PC 시각의 오늘(YYYY-MM-DD)
+function localToday() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 function agentDeps() {
   const wrap = (t) => (t ? { id: t.id, kind: t.kind, wc: t.view.webContents } : null);
   return {
@@ -2039,6 +2044,13 @@ function agentDeps() {
     isErpUrl: (u) => isErpUrl(u, config),
     isErpAppUrl: (u) => isErpAppUrl(u, config),
     textRoot: (kind) => (kind === 'erp' ? ERP_MAIN : ''),
+    // 읽기만 하는 도구: 결과는 다음 질문의 자료로 askVia(AI 문·가명 처리)를 지나 간다
+    readTool: (action, tab) => runReadTool(action, {
+      tables: () => readTables(tab.wc, tab.kind === 'erp' ? ERP_MAIN : ''),
+      taxOn: M.enabled(mods, 'tax'),
+      erpReady: erpConfirmed(),
+      today: localToday(),
+    }),
     maxTabId: () => tabs.nextId - 1,
     openedBy: (id, since) => wrap(tabs.openedBy(id, since)),
     ask: ({ question, page, tabKind }) => askVia({ mode: 'chat', question, page, tabKind }),
